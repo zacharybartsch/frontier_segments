@@ -129,31 +129,44 @@ def _window_frames(name, y0, y1):
     return qtr.sort_index(), ann.sort_index()
 
 
-def _endpoints_positive(series):
+def _endpoints_usable(qtr_series, ann_series):
     """
-    True when the first and last observations are both present and positive.
+    True when a source's window endpoints permit a percent change.
 
-    Only the endpoints matter. Growth over the window is anchored at them, so
-    a positive first and last value is what makes the percent change defined
-    and signed correctly. An interior dip does not make the measure
-    undefined -- it makes one interior reading large, which is a fact about
-    the revenue series rather than an artifact of the construction.
+    The test is asymmetric, and the asymmetry is the percent change itself:
+
+      * The INITIAL year is a denominator. r = x_t / x_0 - 1 is undefined at
+        x_0 = 0, so every quarter of the start year, and the start year's
+        total, must be strictly positive.
+      * The FINAL year is only a numerator. A source that falls to zero gives
+        a well-defined -100%, which is a fact about the revenue rather than a
+        failure of the measure, so zero is permitted there.
+
+    Negative values are barred at both ends. A sign flip does not make the
+    ratio large, it makes it meaningless -- 200/-17 - 1 = -1276% says nothing
+    about growth.
+
+    Missing data fails either test: there is no value to divide by or to
+    report. Interior readings are not examined; see select_cats.
     """
-    if len(series) == 0:
-        return False
-    a, b = series.iloc[0], series.iloc[-1]
-    return bool(pd.notna(a) and pd.notna(b) and a > 0 and b > 0)
+    q, a = qtr_series.dropna(), ann_series.dropna()
+    if len(q) < 8 or len(a) < 2:
+        return False                      # too short to form a change at all
+    if len(qtr_series) != len(q) or len(ann_series) != len(a):
+        return False                      # a gap anywhere in the window
+    return bool((q.iloc[:4] > 0).all() and float(a.iloc[0]) > 0
+                and (q.iloc[-4:] >= 0).all() and float(a.iloc[-1]) >= 0)
 
 
 def select_cats(states, label, target_other=TARGET_OTHER):
     """
     Fill each state's 'cats' -- the categories held as separate assets.
 
-    Step 1, eligibility: fold a category into 'Other' when the first or last
-    value of its annual or quarterly series is non-positive or missing. The
-    test is on the endpoints only. Growth is anchored there, so endpoints that
-    are present and positive are what the measure needs; an interior dip is
-    left in place as data.
+    Step 1, eligibility: fold a category into 'Other' unless its endpoint
+    years permit a percent change -- every quarter of the start year strictly
+    positive, because the start year is a denominator, and the final year
+    merely non-negative, because it is only a numerator. See
+    _endpoints_usable. Interior readings are not tested.
 
     Step 2, size: rank the eligible categories by start-year share and hold
     the prefix leaving 'Other' nearest `target_other`. The step-1 revenue is
@@ -162,11 +175,10 @@ def select_cats(states, label, target_other=TARGET_OTHER):
     so every remaining eligible category is held separately -- nothing is
     consolidated merely to reduce the asset count.
 
-    Step 3, repair: 'Other' is a sum over the unheld categories, and if its
-    own first or last value is non-positive its growth is undefined for the
-    same reason. The smallest held category is moved across until both
-    endpoints are positive. This is the only reason a category is folded in
-    beyond steps 1 and 2.
+    Step 3, repair: 'Other' is a sum over the unheld categories, and it has to
+    clear the same endpoint test for the same reason. The smallest held
+    category is moved across until it does. This is the only reason a category
+    is folded in beyond steps 1 and 2.
 
     Category membership is not time-varying. The list is resolved once, here,
     from the state's full window, then held fixed for every period of that
@@ -181,8 +193,7 @@ def select_cats(states, label, target_other=TARGET_OTHER):
         cats = [c for c in ann.columns if c != 'TOTAL']
 
         folded = sorted(c for c in cats
-                        if not (_endpoints_positive(qtr[c])
-                                and _endpoints_positive(ann[c])))
+                        if not _endpoints_usable(qtr[c], ann[c]))
 
         total = float(ann.loc[cfg['start_year'], 'TOTAL'])
         share = (ann.loc[cfg['start_year'], cats].fillna(0.0) / total * 100.0)
@@ -196,8 +207,8 @@ def select_cats(states, label, target_other=TARGET_OTHER):
         moved = []
         while keep:
             held = [c for c in keep if c in q0.columns]
-            if (_endpoints_positive(q0['TOTAL'] - q0[held].sum(axis=1))
-                    and _endpoints_positive(a0['TOTAL'] - a0[held].sum(axis=1))):
+            if _endpoints_usable(q0['TOTAL'] - q0[held].sum(axis=1),
+                                 a0['TOTAL'] - a0[held].sum(axis=1)):
                 break
             moved.append(keep.pop())
 
@@ -207,8 +218,8 @@ def select_cats(states, label, target_other=TARGET_OTHER):
         other_share = 100.0 - float(share[keep].sum()) if keep else 100.0
         print(f"[{label}:{abb}] {len(keep)} held, 'Other' "
               f"{other_share:.2f}% of {cfg['start_year']} revenue"
-              + (f"; folded (endpoint non-positive/missing): {folded}" if folded else "")
-              + (f"; moved to keep 'Other' endpoints positive: {moved}" if moved else "")
+              + (f"; folded (unusable endpoints): {folded}" if folded else "")
+              + (f"; moved to make 'Other' endpoints usable: {moved}" if moved else "")
               + (f"; HELD WITH INTERIOR ZERO/NEGATIVE/MISSING: {interior}" if interior else ""))
     return states
 
