@@ -22,7 +22,7 @@ Outputs land in `examples/output/` (git-ignored). Budget a few hours: most of it
 | Section | States | Window | Treatment |
 |---|---|---|---|
 | Primary | Illinois, Louisiana | 2010–2015 | Full — `reference=True`, all six reference allocations, frontier and annual-weight figures |
-| Secondary | 11 states | 2010–2013, 2010–2014, 2014–2017 | Observed allocation only — `reference=False`, one summary row per state |
+| Secondary | 10 states | 2010–2013, 2010–2014, 2014–2017 | Observed allocation only — `reference=False`, one summary row per state |
 
 Each state's window is its longest stable-tax-policy overlap, so measured volatility reflects revenue behavior rather than statutory changes.
 
@@ -30,7 +30,7 @@ Each state's window is its longest stable-tax-policy overlap, so measured volati
 
 ## Data
 
-`data/state_tax_data.csv` — 8,497 rows, 11 states, 2010–2017, 568 KB.
+`data/state_tax_data.csv` — 8,497 rows, 11 states, 2010–2017, 568 KB. Ten are analyzed; Texas is retained in the extract so the exclusion below can be reproduced.
 
 Source: U.S. Census Bureau, **Quarterly Summary of State and Local Government Tax Revenue (QTAX)**. `cat_tax` holds Census government-finance classification codes (`T01` property, `T09` general sales, `T40` individual income, `T41` corporation net income, `T53` severance, and so on), with `TOTAL` the state's all-category total. Revenue is in thousands of dollars.
 
@@ -52,17 +52,15 @@ Verified against the full 170,797-row panel: every one of the 1,014 numeric cell
 2. **Size.** Of the eligible categories ranked by start-year revenue share, hold the prefix leaving `Other` nearest 10% of start-year revenue (`TARGET_OTHER`). Revenue folded in at step 1 counts toward that 10%, so a state whose step-1 fold already exceeds the target holds every remaining eligible category separately — nothing is consolidated merely to reduce the asset count.
 3. **Repair.** If `Other`'s own first or last value is non-positive, its growth is undefined for the same reason, so the smallest held category is moved across until both endpoints are positive. This is the only reason a category is folded in beyond steps 1 and 2.
 
-For ten of the eleven state-windows this reproduces the lists the paper reports: IL 7 held (`Other` 10.16%), LA 6 (7.85), AL 8 (11.14), KY 7 (11.09), MS 8 (9.35), GA 4 (9.31), MO 6 (9.00), NJ 8 (9.19), OK 6 (10.64), AR 7 (9.21).
+This reproduces the category list the paper reports for every state in the sample: IL 7 held (`Other` 10.16%), LA 6 (7.85), AL 8 (11.14), KY 7 (11.09), MS 8 (9.35), GA 4 (9.31), MO 6 (9.00), NJ 8 (9.19), OK 6 (10.64), AR 7 (9.21).
 
-**Texas is the exception, and it is worth reading before trusting its row.** Texas holds 14 categories with `Other` at 10.04% of 2010 revenue, which looks ideal and is not. The categories folded at step 1 — `T22` Corporations In General License, plus `T40`, `T41`, `T50`, `T51`, `T01`, `T99` — are collected in annual bursts rather than evenly, so while `Other` is 10.04% of *annual* revenue its *quarterly* level ranges over a factor of 200:
+**Full rank with four years of data.** Σ is estimated from quarterly year-over-year percent changes, not annual ones. A window of Y years gives 4Y quarters, 4 of which the lag consumes, so T = 4(Y−1) observations, and a mean-centred sample covariance needs T ≥ N+1 for full rank — that is, **N ≤ 4Y − 5**. The four-year windows (2010–2013, 2014–2017) therefore support N up to 11, the five-year windows up to 15, and the six-year up to 19. The largest N here is 9, so the binding case is New Jersey at N=9 against a cap of 11. All twelve state-windows come out full rank and positive definite with `USE_LW = False`, so none of it depends on shrinkage. On *annual* changes a four-year window would give 3 observations and support N ≤ 2, which no state in the sample would satisfy; the quarterly construction is what makes these windows usable.
 
-```
-21  3688  216  162  256  3829  277  303  162  4249  258  -72  175  31  55  40  64  41  61  39
-```
+**Texas is excluded, and not for a reason its tax statutes would reveal.** Texas passes the statutory-stability screen on 2010–2014, but a Census *reclassification* in 2013 moved its franchise tax out of `T22` (Corporations In General License) into `T09` (General Sales and Gross Receipts). `T22` falls from \$4,522M in 2012 to \$227M in 2013 and stays there; `T09` rises from \$25.0B to \$31.0B, **+24% in a single year**, with its Q2/Q1 ratio shifting permanently from 1.04 to 1.79. That is roughly 9% of Texas's tax revenue crossing categories with no change in tax law.
 
-Both endpoints are positive, so step 3 does not fire, but the first quarter's 21 against the fifth's 256 is a +1119% year-over-year change and the twelfth quarter is negative. `Other` ends up with an annualized σ of **2.932**, the largest of any asset in the sample, against 0.206 for Texas's next-most-volatile holding. `T12` is likewise held with an interior −52 and σ = 0.772.
+`TOTAL` barely moves (+4% in 2013, the two shifts offsetting), so the break is invisible at the portfolio level and fatal at the asset level — which is the level these moments are measured at. It lands on Texas's largest source, 49.7% of revenue, so no choice of fold rule avoids it. Both of Texas's policy-stable windows straddle 2013; pre-break leaves 2010–2012, two annual changes; and Texas is absent from the 2014–2017 stability group. No Texas window is both policy-stable and classification-stable.
 
-Stricter eligibility trades this against dimension and `Other`'s size. Folding any category with a non-positive value anywhere in the window gives Texas 11 held, `Other` 13.59% and σ 1.776; folding before selection rather than after — the rule under which the paper's Texas row was produced — gives 6 held, `Other` 19.28% and σ 0.266. Texas is the only state any of these choices affects.
+Ohio shows the same reclassification one year later and Pennsylvania a genuine statutory phase-out, but neither is in this sample. `T22` is flat across 2010–2016 for every state that is. The general lesson is that a stability screen run on statutes does not catch a break in the classification, and the data needs checking separately.
 
 ## Methodological notes
 
@@ -81,7 +79,7 @@ In `examples/output/`:
 | File | Contents |
 |---|---|
 | `tax_portfolio_arrays_primary.xlsx` | `Table I` and `Table II` in the published layouts, then a sheet per primary state: growth, standard deviation, Sharpe ratio and weight in columns, with Σ below |
-| `tax_portfolio_arrays_secondary.xlsx` | Same, for the eleven secondary states. `Table I` carries one block per distinct start year, since selection is fixed at each state's own start year |
+| `tax_portfolio_arrays_secondary.xlsx` | Same, for the ten secondary states. `Table I` carries one block per distinct start year, since selection is fixed at each state's own start year |
 | `applied_methods_primary.xlsx` | Absolute, quasi-relative and relative tables for IL and LA |
 | `applied_methods_secondary.xlsx` | One summary row per secondary state |
 | `annual_weights_IL.png`, `annual_weights_LA.png` | Observed allocation's path through risk-return space, year by year |

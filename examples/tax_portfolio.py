@@ -74,12 +74,24 @@ STATES_SECONDARY = {
     'KY': {'name': 'Kentucky',    'start_year': 2010, 'end_year': 2014},
     'LA': {'name': 'Louisiana',   'start_year': 2010, 'end_year': 2014},
     'MS': {'name': 'Mississippi', 'start_year': 2010, 'end_year': 2014},
-    'TX': {'name': 'Texas',       'start_year': 2010, 'end_year': 2014},
-    #   ^ Texas is the instructive case: T22 (Corporations In General
-    #     License) is its third-largest source at 8.74% of 2010 revenue but
-    #     goes non-positive twice, so step 1 folds it in. That fold alone puts
-    #     'Other' at 11.97%, past the target, so step 2 adds nothing and Texas
-    #     holds every remaining eligible category separately.
+    # Texas is EXCLUDED, though its 2010-2014 window passes the statutory
+    # stability screen. A Census reclassification in 2013 moved the franchise
+    # tax out of T22 (Corporations In General License) and into T09 (General
+    # Sales and Gross Receipts): T22 falls from $4,522M in 2012 to $227M in
+    # 2013 and stays there, while T09 jumps from $25.0B to $31.0B, +24% in one
+    # year, with its Q2/Q1 ratio shifting permanently from 1.04 to 1.79. That
+    # is about 9% of Texas's tax revenue moving between categories with no
+    # change in tax law. TOTAL is unaffected (+4% in 2013, the two moves
+    # offsetting), so the break is invisible at the portfolio level and fatal
+    # at the asset level, which is the level these moments are measured at --
+    # and it lands on Texas's largest source, 49.7% of revenue.
+    #
+    # Both of Texas's policy-stable windows (2010-2013, 2010-2014) straddle
+    # the break. Pre-break leaves 2010-2012: two annual changes, too few.
+    # Post-break, Texas is absent from the 2014-2017 stability group. So no
+    # Texas window is both policy-stable and classification-stable. Ohio shows
+    # the same reclassification in 2014; no other state in this sample is
+    # affected, and T22 is flat for all of them.
     # 2010-2013 (4-year overlap; states not already covered by the 5yr group)
     'GA': {'name': 'Georgia',     'start_year': 2010, 'end_year': 2013},
     'MO': {'name': 'Missouri',    'start_year': 2010, 'end_year': 2013},
