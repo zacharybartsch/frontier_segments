@@ -315,6 +315,23 @@ def mu_sigma(ann_pch, qtr_pch, order, chg_years, state_name='', lw=False):
     return mu, sigma
 
 def weights_initial(wide, order, weight_year):
+    """
+    The observed allocation: each held category's share of the start year's
+    revenue, with 'Other' taking the remainder.
+
+    `wide` is the ANNUAL frame, so every weight is the start year's four
+    quarters summed over that year's TOTAL. This is deliberate, because state
+    tax revenue is structurally seasonal and reading the allocation off any
+    single quarter would misstate it badly. In 2010, Illinois T19 (Other
+    Selective Sales) is 3.9% of revenue in Q2 and 10.2% in Q3 against an
+    annual 5.8%, and Louisiana T40 (Individual Income) runs 19.6% in Q1
+    against an annual 27.1% -- swings of 4.5 and 7.4 percentage points. The
+    annual sum removes the within-year collection calendar and leaves the
+    composition, which is what the portfolio weight is meant to be.
+
+    The same annual shares drive Table I Panel B, so the table and the
+    weights are the same numbers; table_I_IL_LA.py asserts it.
+    """
     total = wide.loc['TOTAL', weight_year]
     return wide.loc[order, weight_year].values / total
 
