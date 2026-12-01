@@ -34,26 +34,32 @@ EXPORT_NP = True    # ← write mu/sigma/w arrays to Excel when True
 # ── State groups ─────────────────────────────────────────────────────────────
 # Each state's window is its longest interval free of substantial statutory
 # tax changes, so measured volatility reflects revenue behavior rather than
-# policy changes. 'cats' = the largest tax categories by
-# start-year revenue share, kept separate up to whichever prefix's cumulative
-# share lands CLOSEST to 90% (may run slightly over, per the confirmed rule);
-# everything else is folded into 'Other'. Initial portfolio weights come from
-# each state's own start_year revenue shares.
+# policy changes. Initial portfolio weights come from each state's own
+# start_year revenue shares.
 #
-# One exception is applied to these lists below, by drop_nonpositive_cats():
-# a category with a non-positive revenue reading anywhere in its state's
-# window is folded into 'Other' regardless of its size, because percent
-# changes off a zero or negative base are undefined rather than volatile.
-# The lists here are the pre-exclusion ones, so the recorded cumulative
-# shares are the shares before any such fold.
+# 'cats' -- the categories held as separate assets -- is NOT listed here. It is
+# derived from the data by select_cats() below, in two steps:
+#
+#   1. Eligibility. A category reporting a non-positive annual or quarterly
+#      value anywhere in the state's window is folded into 'Other' regardless
+#      of its size, because percent changes off a zero or negative base are
+#      undefined rather than volatile.
+#   2. Size. Of the eligible categories ranked by start-year share, hold the
+#      prefix that leaves 'Other' nearest TARGET_OTHER percent of start-year
+#      revenue. The revenue folded in at step 1 counts toward 'Other', so a
+#      state whose step-1 fold already exceeds the target holds every
+#      remaining eligible category separately.
+#
+# Nothing else is folded in. The one further trigger is 'Other' itself turning
+# non-positive, which would make its own returns undefined; select_cats()
+# repairs that by moving the smallest held category across until 'Other' is
+# positive throughout the window.
 #
 # Primary section: the one state pair with a full 6-year overlap (2010-2015)
 # — directly replaces the old FL/GA example.
 STATES_PRIMARY = {
-    'IL': {'name': 'Illinois',  'start_year': 2010, 'end_year': 2015,
-           'cats': ['T40', 'T09', 'T41', 'T15', 'T19', 'T24', 'T13']},  # cum 89.84%
-    'LA': {'name': 'Louisiana', 'start_year': 2010, 'end_year': 2015,
-           'cats': ['T09', 'T40', 'T53', 'T11', 'T13', 'T12']},         # cum 92.15%
+    'IL': {'name': 'Illinois',  'start_year': 2010, 'end_year': 2015},
+    'LA': {'name': 'Louisiana', 'start_year': 2010, 'end_year': 2015},
 }
 
 # Secondary section: states with 4-5 years of stable-policy overlap (rather
@@ -63,33 +69,24 @@ STATES_PRIMARY = {
 # category list — alongside states that only have a 4-5-year overlap at all.
 STATES_SECONDARY = {
     # 2010-2014 (5-year overlap)
-    'AL': {'name': 'Alabama',     'start_year': 2010, 'end_year': 2014,
-           'cats': ['T40', 'T09', 'T15', 'T13', 'T41', 'T01', 'T12', 'T19']},  # cum 88.86%
-    'IL': {'name': 'Illinois',    'start_year': 2010, 'end_year': 2014,
-           'cats': ['T40', 'T09', 'T41', 'T15', 'T19', 'T24', 'T13']},         # cum 89.84%
-    'KY': {'name': 'Kentucky',    'start_year': 2010, 'end_year': 2014,
-           'cats': ['T40', 'T09', 'T13', 'T19', 'T01', 'T41', 'T53']},         # cum 88.91%
-    'LA': {'name': 'Louisiana',   'start_year': 2010, 'end_year': 2014,
-           'cats': ['T09', 'T40', 'T53', 'T11', 'T13', 'T12']},                # cum 92.15%
-    'MS': {'name': 'Mississippi', 'start_year': 2010, 'end_year': 2014,
-           'cats': ['T09', 'T40', 'T13', 'T19', 'T41', 'T12', 'T16', 'T11']},  # cum 90.65%
-    'TX': {'name': 'Texas',       'start_year': 2010, 'end_year': 2014,
-           'cats': ['T09', 'T19', 'T22', 'T13', 'T53', 'T24', 'T16']},         # cum 89.46%
-    #   ^ T22 is dropped into 'Other' by drop_nonpositive_cats() (negative
-    #     quarters in 2010-2011), leaving 80.72% held separately. Texas is
-    #     therefore the one state whose 'Other' carries well over 10%.
+    'AL': {'name': 'Alabama',     'start_year': 2010, 'end_year': 2014},
+    'IL': {'name': 'Illinois',    'start_year': 2010, 'end_year': 2014},
+    'KY': {'name': 'Kentucky',    'start_year': 2010, 'end_year': 2014},
+    'LA': {'name': 'Louisiana',   'start_year': 2010, 'end_year': 2014},
+    'MS': {'name': 'Mississippi', 'start_year': 2010, 'end_year': 2014},
+    'TX': {'name': 'Texas',       'start_year': 2010, 'end_year': 2014},
+    #   ^ Texas is the instructive case: T22 (Corporations In General
+    #     License) is its third-largest source at 8.74% of 2010 revenue but
+    #     goes non-positive twice, so step 1 folds it in. That fold alone puts
+    #     'Other' at 11.97%, past the target, so step 2 adds nothing and Texas
+    #     holds every remaining eligible category separately.
     # 2010-2013 (4-year overlap; states not already covered by the 5yr group)
-    'GA': {'name': 'Georgia',     'start_year': 2010, 'end_year': 2013,
-           'cats': ['T40', 'T09', 'T13', 'T41']},                              # cum 90.69%
-    'MO': {'name': 'Missouri',    'start_year': 2010, 'end_year': 2013,
-           'cats': ['T40', 'T09', 'T13', 'T11', 'T12', 'T24']},                # cum 91.00%
-    'NJ': {'name': 'New Jersey',  'start_year': 2010, 'end_year': 2013,
-           'cats': ['T40', 'T09', 'T41', 'T15', 'T16', 'T50', 'T24', 'T12']},  # cum 90.81%
-    'OK': {'name': 'Oklahoma',    'start_year': 2010, 'end_year': 2013,
-           'cats': ['T40', 'T09', 'T53', 'T24', 'T13', 'T16']},                # cum 89.36%
+    'GA': {'name': 'Georgia',     'start_year': 2010, 'end_year': 2013},
+    'MO': {'name': 'Missouri',    'start_year': 2010, 'end_year': 2013},
+    'NJ': {'name': 'New Jersey',  'start_year': 2010, 'end_year': 2013},
+    'OK': {'name': 'Oklahoma',    'start_year': 2010, 'end_year': 2013},
     # 2014-2017 (4-year overlap; disjoint window)
-    'AR': {'name': 'Arkansas',    'start_year': 2014, 'end_year': 2017,
-           'cats': ['T09', 'T40', 'T01', 'T13', 'T41', 'T19', 'T16']},         # cum 90.79%
+    'AR': {'name': 'Arkansas',    'start_year': 2014, 'end_year': 2017},
 }
 
 
@@ -99,47 +96,113 @@ raw_full.columns = raw_full.columns.str.lower().str.strip()
 raw_full = raw_full[raw_full['state'].notna() & (raw_full['state'] != '')]
 
 
-# ── 1b. Fold non-positive categories into 'Other' ───────────────────────
-def drop_nonpositive_cats(states, label):
+# ── 1b. Derive each state's held categories ─────────────────────────────────
+TARGET_OTHER = 10.0      # 'Other' aims for this percent of start-year revenue
+
+
+def _window_frames(name, y0, y1):
     """
-    Remove from each state's 'cats' any category that reports a non-positive
-    annual or quarterly value anywhere in that state's window, so it lands in
-    'Other' instead of being held separately.
+    Quarterly and annual revenue by category over one state's window.
 
-    Returns are same-quarter-prior-year percent changes, so a zero or negative
-    base does not make a category volatile -- it makes its return undefined.
-    Texas T22 (Corporations In General License) is the only such case in the
-    current windows: it flips sign through zero twice, giving 2010Q4 =
-    -240/30 - 1 = -900% and 2011Q1 = 200/-17 - 1 = -1276%, and an annualized
-    sd of 6.73 against 0.57 for the next-most-volatile Texas category. Those
-    are artifacts of the denominator, not of tax revenue behavior.
+    NaN is preserved rather than filled: a category with no row in a period is
+    missing data, which the endpoint test below has to be able to see.
+    """
+    sr = raw_full[(raw_full['state'] == name)
+                  & (raw_full['year'].between(y0, y1))].copy()
+    sr['period'] = sr['year'] * 4 + sr['quarter']
+    qtr = sr.pivot_table(index='period', columns='cat_tax',
+                         values='rev', aggfunc='sum')
+    ann = sr.pivot_table(index='year', columns='cat_tax',
+                         values='rev', aggfunc='sum')
+    return qtr.sort_index(), ann.sort_index()
 
-    'Other' absorbs them safely because it is a sum over many categories and
-    stays comfortably positive (checked by the warning in process_states).
 
-    This does not make category membership time-varying. The list is resolved
-    once, here, from the state's full window, and is then held fixed for every
-    period of that window -- nothing enters or leaves 'Other' partway through.
+def _endpoints_positive(series):
+    """
+    True when the first and last observations are both present and positive.
+
+    Only the endpoints matter. Growth over the window is anchored at them, so
+    a positive first and last value is what makes the percent change defined
+    and signed correctly. An interior dip does not make the measure
+    undefined -- it makes one interior reading large, which is a fact about
+    the revenue series rather than an artifact of the construction.
+    """
+    if len(series) == 0:
+        return False
+    a, b = series.iloc[0], series.iloc[-1]
+    return bool(pd.notna(a) and pd.notna(b) and a > 0 and b > 0)
+
+
+def select_cats(states, label, target_other=TARGET_OTHER):
+    """
+    Fill each state's 'cats' -- the categories held as separate assets.
+
+    Step 1, eligibility: fold a category into 'Other' when the first or last
+    value of its annual or quarterly series is non-positive or missing. The
+    test is on the endpoints only. Growth is anchored there, so endpoints that
+    are present and positive are what the measure needs; an interior dip is
+    left in place as data.
+
+    Step 2, size: rank the eligible categories by start-year share and hold
+    the prefix leaving 'Other' nearest `target_other`. The step-1 revenue is
+    already inside 'Other', so it counts toward the target. Where that fold
+    alone overshoots the target, no further category can bring 'Other' closer,
+    so every remaining eligible category is held separately -- nothing is
+    consolidated merely to reduce the asset count.
+
+    Step 3, repair: 'Other' is a sum over the unheld categories, and if its
+    own first or last value is non-positive its growth is undefined for the
+    same reason. The smallest held category is moved across until both
+    endpoints are positive. This is the only reason a category is folded in
+    beyond steps 1 and 2.
+
+    Category membership is not time-varying. The list is resolved once, here,
+    from the state's full window, then held fixed for every period of that
+    window -- nothing enters or leaves 'Other' partway through.
+
+    Interior non-positive or missing readings are reported, not acted on: they
+    do not change the selection but they do drive a category's measured
+    volatility, so they are worth seeing.
     """
     for abb, cfg in states.items():
-        years = list(range(cfg['start_year'], cfg['end_year'] + 1))
-        sr = raw_full[(raw_full['state'] == cfg['name'])
-                      & (raw_full['year'].between(years[0], years[-1]))].copy()
-        sr['period'] = sr['year'] * 4 + sr['quarter']
-        qtr = sr.groupby(['period', 'cat_tax'], as_index=False)['rev'].sum()
-        ann = sr.groupby(['year',   'cat_tax'], as_index=False)['rev'].sum()
+        qtr, ann = _window_frames(cfg['name'], cfg['start_year'], cfg['end_year'])
+        cats = [c for c in ann.columns if c != 'TOTAL']
 
-        dropped = [c for c in cfg['cats']
-                   if (qtr.loc[qtr['cat_tax'] == c, 'rev'] <= 0).any()
-                   or (ann.loc[ann['cat_tax'] == c, 'rev'] <= 0).any()]
-        if dropped:
-            cfg['cats'] = [c for c in cfg['cats'] if c not in dropped]
-            print(f"[{label}:{abb}] folded into 'Other' "
-                  f"(non-positive revenue in window): {dropped}")
+        folded = sorted(c for c in cats
+                        if not (_endpoints_positive(qtr[c])
+                                and _endpoints_positive(ann[c])))
+
+        total = float(ann.loc[cfg['start_year'], 'TOTAL'])
+        share = (ann.loc[cfg['start_year'], cats].fillna(0.0) / total * 100.0)
+        elig = share.drop(index=folded).sort_values(ascending=False)
+
+        cum = [0.0] + list(elig.cumsum())
+        k = min(range(len(cum)), key=lambda j: abs((100.0 - cum[j]) - target_other))
+        keep = list(elig.index[:k])
+
+        q0, a0 = qtr.fillna(0.0), ann.fillna(0.0)
+        moved = []
+        while keep:
+            held = [c for c in keep if c in q0.columns]
+            if (_endpoints_positive(q0['TOTAL'] - q0[held].sum(axis=1))
+                    and _endpoints_positive(a0['TOTAL'] - a0[held].sum(axis=1))):
+                break
+            moved.append(keep.pop())
+
+        cfg['cats'] = keep
+        interior = sorted(c for c in keep
+                          if (q0[c] <= 0).any() or qtr[c].isna().any())
+        other_share = 100.0 - float(share[keep].sum()) if keep else 100.0
+        print(f"[{label}:{abb}] {len(keep)} held, 'Other' "
+              f"{other_share:.2f}% of {cfg['start_year']} revenue"
+              + (f"; folded (endpoint non-positive/missing): {folded}" if folded else "")
+              + (f"; moved to keep 'Other' endpoints positive: {moved}" if moved else "")
+              + (f"; HELD WITH INTERIOR ZERO/NEGATIVE/MISSING: {interior}" if interior else ""))
     return states
 
-drop_nonpositive_cats(STATES_PRIMARY,   'Primary')
-drop_nonpositive_cats(STATES_SECONDARY, 'Secondary')
+
+select_cats(STATES_PRIMARY,   'Primary')
+select_cats(STATES_SECONDARY, 'Secondary')
 
 
 # ── 2. Wide format helpers ────────────────────────────────────────────────────
@@ -310,53 +373,411 @@ report_group(STATES_SECONDARY, secondary, 'Secondary')
 
 
 # ── 8. Excel export of mu/sigma/w arrays ──────────────────────────────────────
+# Category code -> display name, taken from the data's own cat_str so exported
+# tables carry the published row labels rather than bare T-codes.
+_CAT_NAME = (raw_full.drop_duplicates('cat_tax')
+                     .set_index('cat_tax')['cat_str'].to_dict())
+
+
+def cat_label(code):
+    """'T09 General Sales and Gross Receipts Taxes' -> 'General Sales ...'."""
+    if code == 'TOTAL':
+        return 'Total'
+    if code == 'Other':
+        return 'Other'
+    return str(_CAT_NAME.get(code, code)).split(maxsplit=1)[-1]
+
+
+def state_table(res, abb):
+    """
+    One state's portfolio inputs, column-oriented -- the orientation the
+    published Table II uses. A row per tax source; Growth, Standard Deviation,
+    Sharpe Ratio and Weight down columns.
+
+    Growth is the arithmetic mean annual percent change. Standard Deviation is
+    the *quarterly* year-over-year standard deviation, sqrt of the covariance
+    diagonal, not the annual sd -- six annual changes cannot give a full-rank
+    Sigma, so the quarterly series carries the second moment. Sharpe Ratio is
+    Growth / Standard Deviation and is therefore invariant to percent scaling.
+    Values are decimals here; table_ii() scales to percent.
+
+    The last row is TOTAL, the state's whole tax portfolio: it has moments but
+    no weight, so Weight is NaN there. Returns (inputs, sigma), both frames
+    indexed by category code with TOTAL last.
+    """
+    order     = res['order'][abb]
+    order_t   = order + ['TOTAL']
+    mu, w     = res['mu'][abb], res['w'][abb]
+    chg_years = res['chg_years'][abb]
+
+    # TOTAL mu: mean of its annual pct changes (already in ann_pch)
+    mu_total = float(res['ann_pch'][abb].loc['TOTAL', chg_years].mean())
+    # TOTAL YoY quarterly pct changes (consistent with quarterly_pch)
+    _total_qtr = res['wide_qtr'][abb].sum(axis=0)
+    _total_pch = np.array([_total_qtr.iloc[i] / _total_qtr.iloc[i - 4] - 1
+                           for i in range(4, len(_total_qtr))])
+    # Augmented sigma: append TOTAL as last row/col
+    _aug_data = np.vstack([res['qtr_pch'][abb].loc[order].values, _total_pch])
+    sigma_t   = np.cov(_aug_data)
+
+    growth = np.append(np.asarray(mu, dtype=float), mu_total)
+    sd     = np.sqrt(np.diag(sigma_t))
+    weight = np.append(np.asarray(w, dtype=float), np.nan)
+
+    inputs = pd.DataFrame({'Growth': growth,
+                           'Standard Deviation': sd,
+                           'Sharpe Ratio': growth / sd,
+                           'Weight': weight},
+                          index=order_t)
+    sigma = pd.DataFrame(sigma_t, index=order_t, columns=order_t)
+    return inputs, sigma
+
+
+def table_ii(states, res, percent=True):
+    """
+    The published Table II: a row per tax source over the union of the group's
+    states, and a Growth / Standard Deviation / Sharpe Ratio column group per
+    state.
+
+    A state that does not hold a source separately gets NaN, which exports as
+    the published '-'. That differs from Table I Panel B deliberately: there a
+    0.0 is a real share of revenue, here there is no moment to report because
+    the source sits inside that state's 'Other'.
+
+    Row order follows the first state's ranking, with sources only later states
+    hold appended in their own order, then 'Other', then 'Total'. Growth and
+    Standard Deviation are scaled to percent when `percent`; Sharpe Ratio is a
+    ratio of the two and is never scaled.
+    """
+    frames = {abb: state_table(res, abb)[0] for abb in states}
+
+    seq = []
+    for abb in states:
+        for c in res['order'][abb]:
+            if c not in seq and c != 'Other':
+                seq.append(c)
+    seq += ['Other', 'TOTAL']
+
+    cols, data = [], {}
+    for abb in states:
+        f = frames[abb].reindex(seq)
+        for stat in ('Growth', 'Standard Deviation', 'Sharpe Ratio'):
+            v = f[stat].to_numpy(dtype=float)
+            if percent and stat != 'Sharpe Ratio':
+                v = v * 100.0
+            cols.append((abb, stat))
+            data[(abb, stat)] = v
+
+    return pd.DataFrame(data,
+                        index=[cat_label(c) for c in seq],
+                        columns=pd.MultiIndex.from_tuples(cols))
+
+
+def _write_table_i(_writer, states, res, target=90.0):
+    """
+    Write a 'Table I' sheet: Panel A, the revenue totals, and Panel B, in the
+    published layout.
+
+    One block per distinct start year in the group, because category selection
+    is fixed at each state's own start year -- the secondary group mixes 2010
+    and 2014 starts, and a single-year cross-section would misreport the later
+    ones. States are grouped under the year whose shares actually determined
+    their category list.
+
+    Frames go in first because to_excel is what creates the sheet; the title
+    and note cells are written afterwards from the recorded row positions.
+    """
+    years = []
+    for cfg in states.values():
+        if cfg['start_year'] not in years:
+            years.append(cfg['start_year'])
+
+    r, labels, pct_ranges, int_ranges = 0, [], [], []
+    for yr in years:
+        names = [cfg['name'] for cfg in states.values()
+                 if cfg['start_year'] == yr]
+        sel = {cfg['name']: [c for c in res['order'][a] if c != 'Other']
+               for a, cfg in states.items() if cfg['start_year'] == yr}
+        t = table_i(names, yr, target, selection=sel)
+        pa, pb, tot = t['panel_a'], t['panel_b'], t['totals']
+
+        labels.append((r + 1, 2, f'Table I: State Tax Revenue Sources in {yr}'))
+        r += 2
+        labels.append((r + 1, 2, 'Panel A: Tax Sources by State, Percent'))
+        pa.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
+        pct_ranges.append((r + 3, r + 2 + len(pa)))
+        r += 2 + len(pa) + 1
+
+        tot.to_excel(_writer, sheet_name='Table I', startrow=r,
+                     startcol=1, header=False)
+        int_ranges.append((r + 1, r + len(tot)))
+        r += len(tot) + 1
+
+        labels.append((r + 1, 2,
+                       'Panel B: Consolidated Tax Sources by State, Percent'))
+        pb.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
+        pct_ranges.append((r + 3, r + 2 + len(pb)))
+        r += 2 + len(pb) + 1
+
+        labels.append((r + 1, 2,
+                       'Source: Quarterly Summary of State & Local Tax Revenue '
+                       '(US Census Bureau); population from the Census revised '
+                       'intercensal estimates.'))
+        labels.append((r + 2, 2,
+                       "Note: Panel B shows the categories each state holds as "
+                       "separate assets -- the largest by start-year share "
+                       "whose cumulative share lands nearest "
+                       f"{target:g}%, less any folded into 'Other' for "
+                       "non-positive revenue. The rest is collected into "
+                       "'Other'. A 0.0 means the state did not hold that "
+                       "source separately: its revenue is inside that state's "
+                       "'Other', so each state's 'Other' is unchanged by which "
+                       "other states appear. These are the assets priced in "
+                       "Table II and in the per-state sheets."))
+        omitted = '; '.join(
+            f"{s}: {t['labels'].get(c, c).split(maxsplit=1)[-1]} at {v:.1f}%"
+            for s in names for c, v in [t['omitted'][s]] if c is not None)
+        labels.append((r + 3, 2, f'Largest omitted category — {omitted}'))
+        r += 5
+
+    ws = _writer.sheets['Table I']
+    for row, col, text in labels:
+        ws.cell(row, col, text)
+    for lo, hi in pct_ranges:
+        for row in ws.iter_rows(min_row=lo, max_row=hi, min_col=3):
+            for c in row:
+                c.number_format = '0.0'
+    for lo, hi in int_ranges:
+        for row in ws.iter_rows(min_row=lo, max_row=hi, min_col=3):
+            for c in row:
+                c.number_format = '#,##0.0'
+    ws.column_dimensions['B'].width = 58
+
+
 def export_group(states, res, out_path):
+    """
+    Write one workbook per group: a 'Table I' sheet and a 'Table II' sheet in
+    the published layouts, then a sheet per state holding that state's inputs
+    in columns with its covariance matrix below.
+    """
     with pd.ExcelWriter(out_path, engine='openpyxl') as _writer:
-        for abb, cfg in states.items():
-            order   = res['order'][abb]
-            order_t = order + ['TOTAL']
-            mu, sigma, w = res['mu'][abb], res['sigma'][abb], res['w'][abb]
-            chg_years    = res['chg_years'][abb]
+        _write_table_i(_writer, states, res)
 
-            # TOTAL mu: mean of its annual pct changes (already in ann_pch)
-            mu_total = float(res['ann_pch'][abb].loc['TOTAL', chg_years].mean())
-            # TOTAL YoY quarterly pct changes (consistent with quarterly_pch)
-            _total_qtr = res['wide_qtr'][abb].sum(axis=0)
-            _periods_n = len(_total_qtr)
-            _total_pch = np.array([_total_qtr.iloc[i] / _total_qtr.iloc[i - 4] - 1
-                                   for i in range(4, _periods_n)])
-            # Augmented sigma: append TOTAL as last row/col
-            _aug_data = np.vstack([res['qtr_pch'][abb].loc[order].values, _total_pch])
-            sigma_t   = np.cov(_aug_data)
+        tii = table_ii(states, res)
+        tii.to_excel(_writer, sheet_name='Table II',
+                     startrow=1, startcol=1, na_rep='-')
+        ws = _writer.sheets['Table II']
+        ws.cell(1, 2, 'Table II: State Tax Revenue Source Growth and Volatility')
+        # na_rep fills the MultiIndex header's empty corner cells too; clear them
+        ws.cell(row=2, column=2).value = None
+        ws.cell(row=3, column=2).value = None
+        for row in ws.iter_rows(min_row=4, min_col=3):
+            for c in row:
+                c.number_format = '0.000'
+        ws.column_dimensions['B'].width = 40
 
-            mu_arr = np.append(mu, mu_total).astype(float)          # shape (N+1,)
-            pd.DataFrame(mu_arr.reshape(1, -1)).to_excel(
-                _writer, sheet_name=abb, startrow=1, startcol=1,
-                index=False, header=False)
-
-            pd.DataFrame(w.astype(float).reshape(1, -1)).to_excel(
-                _writer, sheet_name=abb, startrow=4, startcol=1,
-                index=False, header=False)
-
-            pd.DataFrame(sigma_t.astype(float)).to_excel(
-                _writer, sheet_name=abb, startrow=7, startcol=1,
-                index=False, header=False)
-
+        for abb in states:
+            inputs, sigma = state_table(res, abb)
+            n = len(inputs)
+            inputs.to_excel(_writer, sheet_name=abb,
+                            startrow=1, startcol=0, na_rep='')
+            sigma.to_excel(_writer, sheet_name=abb,
+                           startrow=n + 4, startcol=0)
             ws = _writer.sheets[abb]
-            ws.cell(1, 1, 'mu_' + abb)
-            for c, lbl in enumerate(order_t, 2):
-                ws.cell(1, c, lbl)
-            ws.cell(4, 1, 'w_' + abb)
-            for c, lbl in enumerate(order, 2):
-                ws.cell(4, c, lbl)
-            ws.cell(7, 1, 'sigma_' + abb)
-            for c, lbl in enumerate(order_t, 2):
-                ws.cell(7, c, lbl)
-            for r, lbl in enumerate(order_t, 8):
-                ws.cell(r, 1, lbl)
+            ws.cell(1, 1, f'inputs_{abb}')
+            ws.cell(n + 4, 1, f'sigma_{abb}')
+            for row in ws.iter_rows(min_row=3, min_col=2):
+                for c in row:
+                    c.number_format = '0.000000'
+            ws.column_dimensions['A'].width = 12
 
     print(f"\nExported arrays to {out_path}")
 
+
+
+# ── 9. Table I: tax sources by state ─────────────────────────────────────────
+_POP_CANDIDATES = (HERE / "nst-est2020int-pop.xlsx",
+                   HERE / "data" / "nst-est2020int-pop.xlsx")
+POP_PATH = next((p for p in _POP_CANDIDATES if p.exists()), _POP_CANDIDATES[0])
+
+
+def _population_thousands(state_names, year):
+    """
+    Resident population in thousands, from the Census REVISED intercensal
+    estimates (nst-est2020int-pop.xlsx) sitting beside this script.
+
+    These are the post-2020-census revisions, not the contemporaneous vintage
+    estimates FRED served as FLPOP/GAPOP. The two differ slightly -- Florida
+    2013 is 19,502.9 here against 19,551.7 from FRED, a quarter of a percent --
+    because the intercensal series is reconciled against the 2020 count. The
+    revised figures are used deliberately.
+
+    Returns NaN for any state or year it cannot supply rather than failing --
+    the table is still usable without it.
+    """
+    try:
+        raw = pd.read_excel(POP_PATH, sheet_name=0, header=None)
+    except Exception:
+        return {s: float('nan') for s in state_names}
+
+    hdr = raw.iloc[3]                       # row carrying the year labels
+    col = None
+    for j, v in hdr.items():
+        if pd.notna(v) and int(v) == int(year):
+            col = j
+            break
+    if col is None:
+        return {s: float('nan') for s in state_names}
+
+    names = raw.iloc[:, 0].astype(str).str.lstrip('.').str.strip()
+    out = {}
+    for s in state_names:
+        hit = raw[names == s]
+        out[s] = float(hit.iloc[0, col]) / 1000.0 if len(hit) else float('nan')
+    return out
+
+
+def table_i(state_names, year=2013, target=90.0, selection=None):
+    """
+    Table I for any set of states, built from the data rather than transcribed.
+
+    Panel A  every tax category's share of that state's total tax revenue in
+             `year`, as a percent. Categories a state does not levy appear as
+             0.0, not as a blank -- the zero is a real datum (Florida has no
+             individual income tax) and carries through to the portfolio
+             weights unchanged.
+
+    Panel B  the consolidated view. Each state's categories are ranked by
+             share and the largest prefix whose cumulative share does not
+             exceed `target` is kept. Panel B's ROWS are the union of those
+             per-state selections, so both columns are reported on the same
+             set of sources and are comparable.
+
+             Each COLUMN is still that state's own consolidation. A union row
+             the state did not itself select shows 0.0, and its revenue stays
+             inside that state's 'Other'. So a state's 'Other' is identical to
+             what it would be if the state were tabulated alone, and adding or
+             removing other states never moves it -- only the number of rows
+             changes.
+
+             One consequence worth knowing when reading the output: a 0.0 in
+             Panel B means 'not held separately by this state', which is not
+             the same as 'this state levies none'. Georgia shows 0.0 for Motor
+             Vehicles License because Georgia did not select it, though Georgia
+             does collect 1.8% there; Panel A carries the true share.
+
+    `selection`, if given, maps a state name to the category codes it holds
+    separately, overriding the ranking rule for that state. Pass it when the
+    table must agree with portfolio arrays built under a different rule;
+    omit it to reproduce the published table.
+
+    Returns a dict with 'panel_a', 'panel_b', 'totals', 'selected' (the
+    per-state prefix) and 'omitted' (each state's largest excluded category,
+    which is what the table's note reports).
+    """
+    yr = int(year)
+    d = raw_full[raw_full['year'] == yr]
+    missing = [s for s in state_names if s not in set(d['state'])]
+    if missing:
+        raise ValueError(f"no {yr} data for: {missing}")
+
+    labels, shares, totals, selected, omitted = {}, {}, {}, {}, {}
+    for s in state_names:
+        sub = d[d['state'] == s]
+        total = float(sub.loc[sub['cat_tax'] == 'TOTAL', 'rev'].sum())
+        cats = sub[sub['cat_tax'] != 'TOTAL']
+        sh = cats.groupby('cat_tax')['rev'].sum() / total * 100.0
+        labels.update(cats.drop_duplicates('cat_tax')
+                          .set_index('cat_tax')['cat_str'].to_dict())
+        shares[s] = sh
+        totals[s] = total
+
+        ranked = sh.sort_values(ascending=False)
+        if selection is not None and s in selection:
+            # Caller supplied the realized category list -- used when this
+            # table has to agree with portfolio arrays built under a different
+            # rule (the portfolio code takes the prefix NEAREST to `target`,
+            # which can overshoot it, and folds non-positive categories into
+            # 'Other'). Reorder it by share so the table still reads largest
+            # first.
+            keep = [c for c in ranked.index if c in set(selection[s])]
+        else:
+            cum = ranked.cumsum()
+            keep = list(cum[cum <= target].index)
+        selected[s] = keep
+        rest = ranked.drop(keep)
+        omitted[s] = (rest.index[0], float(rest.iloc[0])) if len(rest) else (None, 0.0)
+
+    panel_a = pd.DataFrame(shares).fillna(0.0)
+    # Census T-code order, which is also the order the published table uses
+    panel_a = panel_a.reindex(sorted(panel_a.index))
+    panel_a.index = [f"{c}  {labels.get(c, c).split(maxsplit=1)[-1]}"
+                     for c in panel_a.index]
+
+    union = sorted({c for s in state_names for c in selected[s]})
+    rows = {}
+    for s in state_names:
+        own = set(selected[s])
+        # A union row the state did NOT select shows 0.0 for that state and its
+        # revenue stays inside that state's 'Other'. Each column is therefore
+        # exactly the state's own consolidation -- its 'Other' is what it would
+        # be if the state were tabulated alone, and does not move when other
+        # states are added or removed. The union only decides which rows exist.
+        col = [float(shares[s].get(c, 0.0)) if c in own else 0.0 for c in union]
+        rows[s] = col + [100.0 - sum(col)]
+    panel_b = pd.DataFrame(
+        rows, index=[labels.get(c, c).split(maxsplit=1)[-1] for c in union] + ['Other'])
+
+    pops = _population_thousands(state_names, yr)
+    tot = pd.DataFrame(
+        {s: [totals[s], pops[s]] for s in state_names},
+        index=[f'{yr} Total Tax Revenue ($Millions)',
+               f'{yr} Population (Thousands)'])
+
+    return {'panel_a': panel_a, 'panel_b': panel_b, 'totals': tot,
+            'selected': selected, 'omitted': omitted, 'union': union,
+            'labels': labels}
+
+
+def print_table_i(state_names, year=2013, target=90.0):
+    """Table I in the published layout."""
+    t = table_i(state_names, year, target)
+    w = max(58, max(len(i) for i in t['panel_a'].index) + 2)
+    fmt = lambda df: df.to_string(float_format=lambda v: f'{v:.1f}',
+                                  col_space=9, justify='right')
+    print(f"Table I: State Tax Revenue Sources in {year}")
+    print(f"Panel A: Tax Sources by State, Percent")
+    print(fmt(t['panel_a']))
+    print()
+    print(fmt(t['totals']))
+    print()
+    print("Panel B: Consolidated Tax Sources by State, Percent")
+    print(fmt(t['panel_b']))
+    print()
+    print(f"Note: Panel B keeps, for each state independently, the largest "
+          f"categories whose cumulative")
+    print(f"share does not exceed {target:g}% of that state's total revenue; "
+          f"the rest is collected into")
+    print("'Other'. Rows are the union across states, so a 0.0 means the state "
+          "did not hold that")
+    print("source separately -- its revenue is inside that state's 'Other', "
+          "and Panel A carries the")
+    print("true share. Each state's 'Other' is therefore unchanged by which "
+          "other states appear.")
+    print("Source: Quarterly Summary of State & Local Tax Revenue (US Census "
+          "Bureau); population from")
+    print("the Census revised intercensal estimates, not FRED.")
+    for s in state_names:
+        c, v = t['omitted'][s]
+        if c is not None:
+            print(f"  largest omitted for {s}: "
+                  f"{t['labels'].get(c, c).split(maxsplit=1)[-1]} at {v:.1f}%")
+    return t
+
+
+# ── 10. Workbook export ──────────────────────────────────────────────────────
+# Runs last: export_group writes a Table I sheet, so it needs table_i() from
+# section 9 to already be defined.
 if EXPORT_NP:
     OUT_DIR.mkdir(exist_ok=True)
     export_group(STATES_PRIMARY,   primary,   OUT_DIR / 'tax_portfolio_arrays_primary.xlsx')

@@ -9,7 +9,7 @@ pip install -e ..          # or: pip install frontier_segments
 python applied_methods.py  # runs tax_portfolio.py first, then the analysis
 ```
 
-Outputs land in `examples/output/` (git-ignored). Expect roughly 20 minutes — most of it is the ~900,000-point simplex lattice for each state's `Q_A`/`Q_F`.
+Outputs land in `examples/output/` (git-ignored). Budget a few hours: most of it is the 2²² = 4,194,304-point Sobol set behind each state's `A_i`, `F_i`, `Q_A` and `Q_F`. `parallel_runner.py` runs the states concurrently, with its worker count capped by memory rather than cores.
 
 ---
 
@@ -46,18 +46,23 @@ Verified against the full 170,797-row panel: every one of the 1,014 numeric cell
 
 ## Two rules worth knowing before reading the output
 
-**Category selection is fixed at the start year.** For each state the largest categories by start-year revenue share are held as separate assets up to whichever prefix's cumulative share lands closest to 90%; everything else is summed into `Other`. That list is resolved once and reused for every period in the window — nothing migrates into or out of `Other` partway through.
+**Category selection is derived from the data, not transcribed.** `select_cats()` in `tax_portfolio.py` resolves each state's held categories in three steps, once, from the state's full window — the list is then fixed for every period, so nothing migrates into or out of `Other` partway through.
 
-**Categories with non-positive revenue are folded into `Other`.** Returns are same-quarter-prior-year percent changes, so a zero or negative base does not make a category volatile, it makes its return undefined. Texas `T22` (Corporations In General License) is the only such case in these windows, and it is instructive: it flips sign through zero twice, giving
+1. **Eligibility.** A category whose annual or quarterly series has a non-positive or missing *first or last* value is folded into `Other`. Growth is anchored at the endpoints, so that is where a non-positive value makes the percent change undefined. Interior dips are left in place as data.
+2. **Size.** Of the eligible categories ranked by start-year revenue share, hold the prefix leaving `Other` nearest 10% of start-year revenue (`TARGET_OTHER`). Revenue folded in at step 1 counts toward that 10%, so a state whose step-1 fold already exceeds the target holds every remaining eligible category separately — nothing is consolidated merely to reduce the asset count.
+3. **Repair.** If `Other`'s own first or last value is non-positive, its growth is undefined for the same reason, so the smallest held category is moved across until both endpoints are positive. This is the only reason a category is folded in beyond steps 1 and 2.
+
+For ten of the eleven state-windows this reproduces the lists the paper reports: IL 7 held (`Other` 10.16%), LA 6 (7.85), AL 8 (11.14), KY 7 (11.09), MS 8 (9.35), GA 4 (9.31), MO 6 (9.00), NJ 8 (9.19), OK 6 (10.64), AR 7 (9.21).
+
+**Texas is the exception, and it is worth reading before trusting its row.** Texas holds 14 categories with `Other` at 10.04% of 2010 revenue, which looks ideal and is not. The categories folded at step 1 — `T22` Corporations In General License, plus `T40`, `T41`, `T50`, `T51`, `T01`, `T99` — are collected in annual bursts rather than evenly, so while `Other` is 10.04% of *annual* revenue its *quarterly* level ranges over a factor of 200:
 
 ```
-2010Q4:  -240 /   30 - 1  =   -900%
-2011Q1:   200 /  -17 - 1  =  -1276%
+21  3688  216  162  256  3829  277  303  162  4249  258  -72  175  31  55  40  64  41  61  39
 ```
 
-and an annualized σ of 6.73 against 0.57 for the next-most-volatile Texas category. Those are artifacts of the denominator. `drop_nonpositive_cats()` applies the rule generally rather than special-casing Texas. The consequence is that Texas holds 80.7% of revenue in separate assets rather than ~90%, and its `Other` carries 19.3% — the one state where `Other` is well above 10%.
+Both endpoints are positive, so step 3 does not fire, but the first quarter's 21 against the fifth's 256 is a +1119% year-over-year change and the twelfth quarter is negative. `Other` ends up with an annualized σ of **2.932**, the largest of any asset in the sample, against 0.206 for Texas's next-most-volatile holding. `T12` is likewise held with an interior −52 and σ = 0.772.
 
----
+Stricter eligibility trades this against dimension and `Other`'s size. Folding any category with a non-positive value anywhere in the window gives Texas 11 held, `Other` 13.59% and σ 1.776; folding before selection rather than after — the rule under which the paper's Texas row was produced — gives 6 held, `Other` 19.28% and σ 0.266. Texas is the only state any of these choices affects.
 
 ## Methodological notes
 
@@ -75,8 +80,8 @@ In `examples/output/`:
 
 | File | Contents |
 |---|---|
-| `tax_portfolio_arrays_primary.xlsx` | μ, Σ, w per primary state, one sheet each |
-| `tax_portfolio_arrays_secondary.xlsx` | Same, for the eleven secondary states |
+| `tax_portfolio_arrays_primary.xlsx` | `Table I` and `Table II` in the published layouts, then a sheet per primary state: growth, standard deviation, Sharpe ratio and weight in columns, with Σ below |
+| `tax_portfolio_arrays_secondary.xlsx` | Same, for the eleven secondary states. `Table I` carries one block per distinct start year, since selection is fixed at each state's own start year |
 | `applied_methods_primary.xlsx` | Absolute, quasi-relative and relative tables for IL and LA |
 | `applied_methods_secondary.xlsx` | One summary row per secondary state |
 | `annual_weights_IL.png`, `annual_weights_LA.png` | Observed allocation's path through risk-return space, year by year |

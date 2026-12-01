@@ -39,9 +39,14 @@ HERE = Path(__file__).resolve().parent
 OUT_DIR = HERE / 'output'
 
 R_F = 0.00
-# Rough peak resident bytes for one state at n_points=1e6, measured with
-# --probe on a 16 GB i5-1135G7. Scale it if you change n_points.
-PEAK_PER_STATE_BYTES = 1_100_000_000
+# Rough peak resident bytes for one state at the default n_points = 2**22
+# Sobol points. The dominance sweep dominates: r and sigma (67 MB), A and F
+# for every point (67 MB), and the merge counter's working set (~250 MB),
+# plus transients. The earlier 1.1 GB figure was calibrated against the
+# lattice at 1e6 points and under-estimated this by enough to exhaust a
+# 16 GB machine with 2 workers.
+PEAK_PER_STATE_BYTES = 1_500_000_000
+MIN_FREE_DISK_BYTES  = 5 * 1024 ** 3   # pagefile headroom
 RAM_HEADROOM = 0.70          # never plan to use more than this share of free RAM
 
 
@@ -168,6 +173,20 @@ def plan_workers(requested=None, peak=PEAK_PER_STATE_BYTES):
     cores = os.cpu_count() or 1
     free = _free_ram_bytes()
     by_ram = max(1, int(free * RAM_HEADROOM // peak))
+
+    # A full disk is as fatal as full RAM: Windows grows the pagefile to back
+    # large allocations, and if the drive cannot give it room a modest request
+    # fails. Seen in practice -- a 32 MiB allocation failed with 200 MB free.
+    try:
+        import shutil
+        free_disk = shutil.disk_usage(str(HERE)).free
+        if free_disk < MIN_FREE_DISK_BYTES:
+            print(f"  WARNING: only {free_disk/1e9:.1f} GB free on this drive. The "
+                  f"pagefile may not be able to grow, and allocations can fail "
+                  f"regardless of how much RAM looks available. Free space before "
+                  f"running, or use --workers 1.")
+    except Exception:
+        pass
     n = min(cores, by_ram) if requested is None else requested
     print(f"  cores={cores}  free RAM={free/1e9:.1f} GB  "
           f"peak/state~{peak/1e9:.1f} GB  ->  RAM allows {by_ram}, using {n}")
