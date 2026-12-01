@@ -133,40 +133,68 @@ def _endpoints_usable(qtr_series, ann_series):
     """
     True when a source's window endpoints permit a percent change.
 
-    The test is asymmetric, and the asymmetry is the percent change itself:
+    The test is on the FIRST and LAST observation, and it is asymmetric
+    because the percent change is:
 
-      * The INITIAL year is a denominator. r = x_t / x_0 - 1 is undefined at
-        x_0 = 0, so every quarter of the start year, and the start year's
-        total, must be strictly positive.
-      * The FINAL year is only a numerator. A source that falls to zero gives
-        a well-defined -100%, which is a fact about the revenue rather than a
-        failure of the measure, so zero is permitted there.
+      * The first observation is a denominator. r = x_t / x_0 - 1 is undefined
+        at x_0 = 0, so it must be strictly positive.
+      * The last observation is only a numerator. A source that falls to zero
+        gives a well-defined -100%, which is a fact about the revenue rather
+        than a failure of the measure, so zero is permitted there.
 
-    Negative values are barred at both ends. A sign flip does not make the
-    ratio large, it makes it meaningless -- 200/-17 - 1 = -1276% says nothing
-    about growth.
+    Negatives are barred at both ends. A sign flip does not make the ratio
+    large, it makes it meaningless -- 200/-17 - 1 = -1276% says nothing about
+    growth. Interior readings are not examined.
 
-    Missing data fails either test: there is no value to divide by or to
-    report. Interior readings are not examined; see select_cats.
+    Blanks are read as zero, which is what they are in this panel; see
+    check_blanks_are_zero, which refuses any state where they are not.
     """
-    q, a = qtr_series.dropna(), ann_series.dropna()
+    q, a = qtr_series.fillna(0.0), ann_series.fillna(0.0)
     if len(q) < 8 or len(a) < 2:
         return False                      # too short to form a change at all
-    if len(qtr_series) != len(q) or len(ann_series) != len(a):
-        return False                      # a gap anywhere in the window
-    return bool((q.iloc[:4] > 0).all() and float(a.iloc[0]) > 0
-                and (q.iloc[-4:] >= 0).all() and float(a.iloc[-1]) >= 0)
+    return bool(q.iloc[0] > 0 and a.iloc[0] > 0
+                and q.iloc[-1] >= 0 and a.iloc[-1] >= 0)
+
+
+def check_blanks_are_zero(states, label):
+    """
+    Refuse any state whose window contains a blank that cannot be read as zero.
+
+    A blank in this panel normally means the category is zero: Census writes an
+    explicit 0 when a tax exists and yields nothing (34,941 such rows), and
+    stops carrying the line once it is permanently zero. Across 2010-2017, 142
+    of the 161 state-category pairs that are ever blank have a maximum observed
+    value of exactly zero, and the signed reconciliation gap
+    sum(categories) - TOTAL shows no trend in the number of blanks -- its
+    median is 0 at every blank count -- so blanks are not concealing revenue.
+
+    The exception is a category that reports real revenue and then goes blank,
+    where the blank is a genuine gap rather than a zero. Filling it with zero
+    would fabricate a -100% change and corrupt 'Other'. None of the states
+    analyzed here has one; Texas T50 does, which is one more reason Texas is
+    excluded. This raises rather than warns, because the right response is to
+    drop the state, and that is a decision to make deliberately.
+    """
+    for abb, cfg in states.items():
+        qtr, ann = _window_frames(cfg['name'], cfg['start_year'], cfg['end_year'])
+        for c in [c for c in ann.columns if c != 'TOTAL']:
+            blanks = int(qtr[c].isna().sum()) + int(ann[c].isna().sum())
+            if blanks and float(qtr[c].max(skipna=True) or 0.0) > 0:
+                raise ValueError(
+                    f"[{label}:{abb}] {cfg['name']} {c} reports revenue up to "
+                    f"{qtr[c].max():,.0f} and is then blank for {blanks} "
+                    f"period(s). That blank is missing data, not a zero, so "
+                    f"this state cannot be used -- drop it from the group.")
 
 
 def select_cats(states, label, target_other=TARGET_OTHER):
     """
     Fill each state's 'cats' -- the categories held as separate assets.
 
-    Step 1, eligibility: fold a category into 'Other' unless its endpoint
-    years permit a percent change -- every quarter of the start year strictly
-    positive, because the start year is a denominator, and the final year
-    merely non-negative, because it is only a numerator. See
-    _endpoints_usable. Interior readings are not tested.
+    Step 1, eligibility: fold a category into 'Other' unless its endpoints
+    permit a percent change -- first observation strictly positive, because it
+    is a denominator, and last observation merely non-negative, because it is
+    only a numerator. See _endpoints_usable. Interior readings are not tested.
 
     Step 2, size: rank the eligible categories by start-year share and hold
     the prefix leaving 'Other' nearest `target_other`. The step-1 revenue is
@@ -223,6 +251,9 @@ def select_cats(states, label, target_other=TARGET_OTHER):
               + (f"; HELD WITH INTERIOR ZERO/NEGATIVE/MISSING: {interior}" if interior else ""))
     return states
 
+
+check_blanks_are_zero(STATES_PRIMARY,   'Primary')
+check_blanks_are_zero(STATES_SECONDARY, 'Secondary')
 
 select_cats(STATES_PRIMARY,   'Primary')
 select_cats(STATES_SECONDARY, 'Secondary')
