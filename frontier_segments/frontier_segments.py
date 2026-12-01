@@ -1907,26 +1907,62 @@ def _gl_nodes_per_dim(budget, outer_dim, k_cap=_GL_K_CAP):
     return int(min(K, k_cap))
 
 
-def _duffy_gl_chunks(K_per_dim, outer_dim, chunk=_GL_CHUNK):
+def _gauss_jacobi_01(K, alpha):
     """
-    Same nodes as _duffy_gl_grid, yielded in blocks instead of all at once.
+    Nodes and weights on [0,1] for the integral of f(u) * (1-u)**alpha du.
+
+    alpha = 0 reduces to Gauss-Legendre. Mapping x in [-1,1] to u = (x+1)/2
+    turns the Jacobi weight (1-x)**alpha into (1-u)**alpha * 2**alpha, and du
+    contributes another factor of 1/2, hence the 2**-(alpha+1).
+    """
+    if alpha == 0:
+        x, w = np.polynomial.legendre.leggauss(K)
+        return (x + 1.0) / 2.0, w / 2.0
+    from scipy.special import roots_jacobi
+    x, w = roots_jacobi(K, alpha, 0)          # weight (1-x)**alpha on [-1,1]
+    return (x + 1.0) / 2.0, w * 2.0 ** (-(alpha + 1))
+
+
+def _duffy_gj_chunks(K_per_dim, outer_dim, chunk=_GL_CHUNK):
+    """
+    Conical product rule on the outer simplex (Stroud 1971, §2.4), yielded in
+    blocks rather than all at once.
+
+    The collapsed-coordinate (Duffy) map t_0 = u_0, t_i = u_i * prod_{j<i}
+    (1-u_j) carries Jacobian prod_{j=0}^{d-2} (1-u_j)**(d-1-j). The factor in
+    dimension j is a Jacobi weight, so Gauss-Jacobi with alpha = d-1-j
+    integrates it exactly instead of leaving Gauss-Legendre to resolve it as
+    part of the integrand. The last dimension has alpha = 0 and is plain
+    Gauss-Legendre.
+
+    Measured against an independent Sobol reference, Gauss-Jacobi is clearly
+    better through the middle of the K range (3-10x at N=7 and N=9 for
+    K = 5..8) and runs about 25% faster at d=7, since no (K**d,) Jacobian
+    array is formed. At the DEFAULT n_quad_p the two are a dead heat: mean
+    |error| against Sobol is 4.23e-4 for Gauss-Legendre and 4.28e-4 for
+    Gauss-Jacobi across six states, and they differ from each other by up to
+    5e-4 at N = 8-9. That residual is the quadrature's own non-convergence at
+    those dimensions, not a property of either rule -- the choice here is for
+    the speed and for matching the published construction exactly, not for
+    accuracy.
 
     The full grid is (K**d, d) float64 plus several (K**d,) companions, so it
-    is the grid -- not the integrand -- that sets the memory ceiling and
-    crashes at high d. Decomposing the flat node index with unravel_index
-    reproduces each block exactly, so memory is O(chunk) regardless of K**d
-    and the node budget can be chosen for accuracy rather than for RAM.
+    is the grid -- not the integrand -- that sets the memory ceiling.
+    Decomposing the flat node index with unravel_index reproduces each block
+    exactly, so memory is O(chunk) regardless of K**d.
     """
     import math
     if outer_dim == 0:
         yield np.empty((1, 0)), np.ones(1), np.ones(1)
         return
 
-    nodes, gl_w = np.polynomial.legendre.leggauss(K_per_dim)
-    u1d = (nodes + 1.0) / 2.0
-    w1d = gl_w / 2.0
+    # dimension j carries (1-u)**(d-1-j); the last one carries nothing
+    per_dim = [_gauss_jacobi_01(K_per_dim,
+                                outer_dim - 1 - j if j < outer_dim - 1 else 0)
+               for j in range(outer_dim)]
 
     if outer_dim == 1:
+        u1d, w1d = per_dim[0]
         yield u1d.reshape(-1, 1), 1.0 - u1d, w1d * math.factorial(2)
         return
 
@@ -1935,8 +1971,9 @@ def _duffy_gl_chunks(K_per_dim, outer_dim, chunk=_GL_CHUNK):
     for start in range(0, K_total, chunk):
         stop  = min(start + chunk, K_total)
         multi = np.unravel_index(np.arange(start, stop, dtype=np.int64), shape)
-        u_flat = np.stack([u1d[m] for m in multi], axis=1)
-        w_flat = np.prod(np.stack([w1d[m] for m in multi], axis=1), axis=1)
+        u_flat = np.stack([per_dim[d][0][multi[d]] for d in range(outer_dim)], axis=1)
+        w_flat = np.prod(np.stack([per_dim[d][1][multi[d]] for d in range(outer_dim)],
+                                  axis=1), axis=1)
 
         n     = stop - start
         t_bar = np.zeros((n, outer_dim))
@@ -1945,11 +1982,8 @@ def _duffy_gl_chunks(K_per_dim, outer_dim, chunk=_GL_CHUNK):
             t_bar[:, i] = u_flat[:, i] * cum
             cum = cum * (1.0 - u_flat[:, i])
 
-        jac = np.ones(n)
-        for j in range(outer_dim - 1):
-            jac *= (1.0 - u_flat[:, j]) ** (outer_dim - 1 - j)
-
-        yield t_bar, cum, w_flat * jac * math.factorial(outer_dim + 1)
+        # no explicit Jacobian: it is inside the Gauss-Jacobi weights
+        yield t_bar, cum, w_flat * math.factorial(outer_dim + 1)
 
 
 def _duffy_gl_grid(K_per_dim, outer_dim):
@@ -2234,7 +2268,7 @@ def _p_sigma_analytical(cloud_dict, weights, n_quad=_GL_NODE_BUDGET):
     K_per_dim = _gl_nodes_per_dim(n_quad, outer_dim)
 
     total = 0.0
-    for t_bar_b, T_b, gl_w in _duffy_gl_chunks(K_per_dim, outer_dim):
+    for t_bar_b, T_b, gl_w in _duffy_gj_chunks(K_per_dim, outer_dim):
         lengths = _inner_length_sigma_batch(
             t_bar_b, T_b, mu_N, a_vec, Q_mat, b_vec, c0, var_o)
         total += float(gl_w @ lengths)
@@ -2363,7 +2397,7 @@ def _p_sr_analytical(cloud_dict, weights, rf=0.0, n_quad=_GL_NODE_BUDGET):
     K_per_dim = _gl_nodes_per_dim(n_quad, outer_dim)
 
     total = 0.0
-    for t_bar_b, T_b, gl_w in _duffy_gl_chunks(K_per_dim, outer_dim):
+    for t_bar_b, T_b, gl_w in _duffy_gj_chunks(K_per_dim, outer_dim):
         lengths = _inner_length_sr_batch(
             t_bar_b, T_b, mu_N, a_vec, Q_mat, b_vec, c0, SR_o, rf)
         total += float(gl_w @ lengths)
@@ -2490,7 +2524,14 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
         A_i(w_o) = Pr(r(w) > r_o AND sigma(w) < sigma_o)
         F_i(w_o) = Pr(r(w) < r_o AND sigma(w) > sigma_o)
         Q_A      = Pr_w( A(w) >= A_i )   -> 1 means w_o is near the EF
-        Q_F      = Pr_w( F(w) <= F_i )   -> 1 means w_o dominates most of it
+        Q_F      = Pr_w( F(w) <  F_i )   -> 1 means w_o dominates most of it
+
+    The operators are deliberately asymmetric. A and F are both non-negative
+    and both extremes sit at zero, so inclusive >= for Q_A and strict < for
+    Q_F are what make the boundary cases come out right: on the EF A_i = 0 and
+    every point has A >= 0, so Q_A = 1; wherever F_i = 0 no point has F < 0,
+    so Q_F = 0. Using <= for Q_F would instead return the share of points with
+    F = 0, which is strictly positive.
 
     How each is computed
     --------------------
@@ -2599,12 +2640,12 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
     A_all, F_all = _a_f_lattice(r_vec, sig_vec)
     A_i, F_i = _a_f_point(r_vec, sig_vec, r_w, sd_w)
     Q_A = float((A_all >= A_i).mean())
-    Q_F = float((F_all <= F_i).mean())
+    Q_F = float((F_all < F_i).mean())
 
     A4, F4 = _a_f_lattice(r4, s4)
     A_i4, F_i4 = _a_f_point(r4, s4, r_w, sd_w)
     Q_A4 = float((A4 >= A_i4).mean())
-    Q_F4 = float((F4 <= F_i4).mean())
+    Q_F4 = float((F4 < F_i4).mean())
     del A4, F4
 
     # ── convergence: |stat(M) - stat(M/4)| ──────────────────────────────
@@ -2656,7 +2697,7 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
                 "P_r_minus": prm, "P_sigma_plus": psp, "P_sharpe_minus": psm,
                 "A_i": A_p, "F_i": F_p,
                 "Q_A": float((A_all >= A_p).mean()),
-                "Q_F": float((F_all <= F_p).mean()),
+                "Q_F": float((F_all < F_p).mean()),
             })
             _check_containment(A_p, F_p, prm, psp, _r["label"])
     del A_all, F_all, r_vec, sig_vec

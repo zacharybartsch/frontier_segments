@@ -193,7 +193,9 @@ Evaluates the observed portfolio against the uniform distribution over all long-
 | `A_i` | Pr\_w(r(w) > r\_o **and** σ(w) < σ\_o) | Area of simplex that *dominates* w\_o; 0 on the EF |
 | `F_i` | Pr\_w(r(w) < r\_o **and** σ(w) > σ\_o) | Area of simplex that w\_o *dominates* |
 | `Q_A` | Pr\_w(A(w) ≥ A(w\_o)) | Upper-tail rank of A\_i; → 1 means w\_o is near the EF |
-| `Q_F` | Pr\_w(F(w) ≤ F(w\_o)) | Lower-tail rank of F\_i; → 1 means w\_o dominates most portfolios |
+| `Q_F` | Pr\_w(F(w) < F(w\_o)) | Lower-tail rank of F\_i; → 1 means w\_o dominates most portfolios |
+
+The operators are deliberately asymmetric — inclusive `≥` for `Q_A`, strict `<` for `Q_F`. Both `A` and `F` are non-negative with their extremes at zero, and this pairing is what makes the boundary cases come out right: on the efficient frontier `A_i = 0` and every portfolio has `A ≥ 0`, so `Q_A = 1`; wherever `F_i = 0`, no portfolio has `F < 0`, so `Q_F = 0`. Using `≤` for `Q_F` would instead return the share of portfolios with `F = 0`, which is strictly positive — measured at 0.000122 on one Georgia test point.
 
 `P_r_minus` is exact — a polytope volume via `scipy.spatial.ConvexHull`, no quadrature. `P_sigma_plus` and `P_sharpe_minus` reduce to an (N−2)-dimensional integral whose inner condition is a quadratic solved in closed form at each node, and are evaluated by Gauss-Legendre quadrature over that outer simplex.
 
@@ -345,7 +347,7 @@ This equals the total rebalancing required to move from one portfolio to the oth
 All relative performance measures are computed analytically (no Monte Carlo sampling) for any number of assets N:
 
 - **P\_r\_minus** — exact polytope volume via `scipy.spatial.ConvexHull`.
-- **P\_sigma\_plus** and **P\_sharpe\_minus** — Gauss-Legendre quadrature via the Duffy transform. The σ² and Sharpe-ratio conditions each reduce to a quadratic inequality in the innermost simplex coordinate, solved analytically at each quadrature node. Each region is bounded by a single smooth surface cut by the simplex, so Gauss-Legendre converges well here — unlike the dominance regions below, which are intersections of a half-space with an ellipsoid interior and carry corners, kinks, and arbitrarily thin slivers. Same reduction, different integrand geometry, different right tool.
+- **P\_sigma\_plus** and **P\_sharpe\_minus** — a conical product rule on the simplex (Stroud 1971, §2.4): the collapsed-coordinate (Duffy) map onto the unit cube, with Gauss-Jacobi in each dimension absorbing the Jacobian factor (1−u)^(d−1−j) exactly, and Gauss-Legendre in the last. The σ² and Sharpe-ratio conditions each reduce to a quadratic inequality in the innermost simplex coordinate, solved analytically at each quadrature node. Each region is bounded by a single smooth surface cut by the simplex, so Gauss-Legendre converges well here — unlike the dominance regions below, which are intersections of a half-space with an ellipsoid interior and carry corners, kinks, and arbitrarily thin slivers. Same reduction, different integrand geometry, different right tool.
 - **A\_i**, **F\_i**, **Q\_A**, **Q\_F** — exact 2-D dominance counting over an unscrambled Sobol point set. Sorting by return and sweeping with a merge-based counter gives, for every point at once, the exact number of points that strictly dominate it and that it strictly dominates, in O(M log M). The counts are exact with respect to the point set; the only error is how well that set represents the simplex, and because `A` depends on `w` only through `(r, σ)` the relevant discrepancy is Sobol's 2-dimensional one rather than its N-dimensional one. Deterministic throughout — no seed, no sampling variance, bit-identical on every run — so error is reported as a measured convergence step rather than a confidence interval.
 
 ### Approaches that were tried and rejected
