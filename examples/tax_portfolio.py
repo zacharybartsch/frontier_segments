@@ -556,82 +556,82 @@ def table_ii(states, res, percent=True):
 
 def _write_table_i(_writer, states, res, target=90.0):
     """
-    Write a 'Table I' sheet: Panel A, the revenue totals, and Panel B, in the
-    published layout.
+    Write a single 'Table I' sheet: Panel A, the base-year totals, Panel B.
 
-    One block per distinct start year in the group, because category selection
-    is fixed at each state's own start year -- the secondary group mixes 2010
-    and 2014 starts, and a single-year cross-section would misreport the later
-    ones. States are grouped under the year whose shares actually determined
-    their category list.
+    One block, whatever start years the group mixes. Each column is that
+    state's own consolidation at its own start year -- the year its category
+    list was fixed and its weights were taken from -- so columns stay
+    independent and a state's 'Other' does not move when another state is
+    added. Where the group spans more than one start year, a 'Base Year' row
+    names each column's year rather than implying a single cross-section.
+
+    Rows are in Census T-code order with 'Other' last, matching Table II.
 
     Frames go in first because to_excel is what creates the sheet; the title
     and note cells are written afterwards from the recorded row positions.
     """
-    years = []
-    for cfg in states.values():
-        if cfg['start_year'] not in years:
-            years.append(cfg['start_year'])
+    names = [cfg['name'] for cfg in states.values()]
+    years = {cfg['name']: cfg['start_year'] for cfg in states.values()}
+    sel = {cfg['name']: [c for c in res['order'][a] if c != 'Other']
+           for a, cfg in states.items()}
+    t = table_i(names, years, target, selection=sel)
+    pa, pb, tot = t['panel_a'], t['panel_b'], t['totals']
 
-    r, labels, pct_ranges, int_ranges = 0, [], [], []
-    for yr in years:
-        names = [cfg['name'] for cfg in states.values()
-                 if cfg['start_year'] == yr]
-        sel = {cfg['name']: [c for c in res['order'][a] if c != 'Other']
-               for a, cfg in states.items() if cfg['start_year'] == yr}
-        t = table_i(names, yr, target, selection=sel)
-        pa, pb, tot = t['panel_a'], t['panel_b'], t['totals']
+    span = (f"{min(years.values())}" if len(set(years.values())) == 1
+            else f"{min(years.values())}-{max(years.values())}")
 
-        labels.append((r + 1, 2, f'Table I: State Tax Revenue Sources in {yr}'))
-        r += 2
-        labels.append((r + 1, 2, 'Panel A: Tax Sources by State, Percent'))
-        pa.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
-        pct_ranges.append((r + 3, r + 2 + len(pa)))
-        r += 2 + len(pa) + 1
+    r, labels = 0, []
+    labels.append((r + 1, 2, f'Table I: State Tax Revenue Sources, {span}'))
+    r += 2
+    labels.append((r + 1, 2, 'Panel A: Tax Sources by State, Percent'))
+    pa.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
+    pct = [(r + 3, r + 2 + len(pa))]
+    r += 2 + len(pa) + 1
 
-        tot.to_excel(_writer, sheet_name='Table I', startrow=r,
-                     startcol=1, header=False)
-        int_ranges.append((r + 1, r + len(tot)))
-        r += len(tot) + 1
+    tot.to_excel(_writer, sheet_name='Table I', startrow=r, startcol=1,
+                 header=False)
+    tot_rows = (r + 1, r + len(tot))
+    r += len(tot) + 1
 
-        labels.append((r + 1, 2,
-                       'Panel B: Consolidated Tax Sources by State, Percent'))
-        pb.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
-        pct_ranges.append((r + 3, r + 2 + len(pb)))
-        r += 2 + len(pb) + 1
+    labels.append((r + 1, 2,
+                   'Panel B: Consolidated Tax Sources by State, Percent '
+                   '(= initial weights x 100)'))
+    pb.to_excel(_writer, sheet_name='Table I', startrow=r + 1, startcol=1)
+    pct.append((r + 3, r + 2 + len(pb)))
+    r += 2 + len(pb) + 1
 
-        labels.append((r + 1, 2,
-                       'Source: Quarterly Summary of State & Local Tax Revenue '
-                       '(US Census Bureau); population from the Census revised '
-                       'intercensal estimates.'))
-        labels.append((r + 2, 2,
-                       "Note: Panel B shows the categories each state holds as "
-                       "separate assets -- the largest by start-year share "
-                       "whose cumulative share lands nearest "
-                       f"{target:g}%, less any folded into 'Other' for "
-                       "non-positive revenue. The rest is collected into "
-                       "'Other'. A 0.0 means the state did not hold that "
-                       "source separately: its revenue is inside that state's "
-                       "'Other', so each state's 'Other' is unchanged by which "
-                       "other states appear. These are the assets priced in "
-                       "Table II and in the per-state sheets."))
-        omitted = '; '.join(
-            f"{s}: {t['labels'].get(c, c).split(maxsplit=1)[-1]} at {v:.1f}%"
-            for s in names for c, v in [t['omitted'][s]] if c is not None)
-        labels.append((r + 3, 2, f'Largest omitted category — {omitted}'))
-        r += 5
+    labels.append((r + 1, 2,
+                   'Source: Quarterly Summary of State & Local Tax Revenue '
+                   '(US Census Bureau); population from the Census revised '
+                   'intercensal estimates.'))
+    labels.append((r + 2, 2,
+                   "Note: rows are in Census T-code order with 'Other' last. "
+                   "Panel B shows the categories each state holds as separate "
+                   "assets -- the largest by base-year share leaving 'Other' "
+                   f"nearest {100.0 - target:g}%, less any folded in for "
+                   "unusable endpoints. A 0.0 means the state did not hold "
+                   "that source separately: its revenue sits in that state's "
+                   "'Other', so each state's 'Other' is unchanged by which "
+                   "other states appear. These are the assets priced in "
+                   "Table II."))
+    labels.append((r + 3, 2, 'Largest category not held separately: ' + '; '.join(
+        f"{n}: {cat_label(c)} at {v:.2f}%"
+        for n in names for c, v in [t['omitted'][n]] if c is not None)))
 
     ws = _writer.sheets['Table I']
     for row, col, text in labels:
         ws.cell(row, col, text)
-    for lo, hi in pct_ranges:
+    for lo, hi in pct:
         for row in ws.iter_rows(min_row=lo, max_row=hi, min_col=3):
             for c in row:
-                c.number_format = '0.0'
-    for lo, hi in int_ranges:
-        for row in ws.iter_rows(min_row=lo, max_row=hi, min_col=3):
-            for c in row:
-                c.number_format = '#,##0.0'
+                c.number_format = '0.00'
+    for row in ws.iter_rows(min_row=tot_rows[0], max_row=tot_rows[1], min_col=3):
+        for c in row:
+            c.number_format = '#,##0.0'
+    if 'Base Year' in tot.index:
+        bry = tot_rows[0] + list(tot.index).index('Base Year')
+        for c in ws[bry][2:]:
+            c.number_format = '0'
     ws.column_dimensions['B'].width = 58
 
 
@@ -652,7 +652,10 @@ def export_group(states, res, out_path):
         # na_rep fills the MultiIndex header's empty corner cells too; clear them
         ws.cell(row=2, column=2).value = None
         ws.cell(row=3, column=2).value = None
-        for row in ws.iter_rows(min_row=4, min_col=3):
+        # Published layout: the asset rows end with 'Other', then a gap, then
+        # 'Total' -- the whole portfolio, not one of its assets.
+        ws.insert_rows(4 + len(tii))
+        for row in ws.iter_rows(min_row=4, max_row=5 + len(tii), min_col=3):
             for c in row:
                 c.number_format = '0.000'
         ws.column_dimensions['B'].width = 40
@@ -756,15 +759,22 @@ def table_i(state_names, year=2013, target=90.0, selection=None):
     per-state prefix) and 'omitted' (each state's largest excluded category,
     which is what the table's note reports).
     """
-    yr = int(year)
-    d = raw_full[raw_full['year'] == yr]
-    missing = [s for s in state_names if s not in set(d['state'])]
+    # `year` may be one year for every state, or a mapping state -> year.
+    # Per-state years matter because category selection is fixed at each
+    # state's own start year and a group can mix start years. Each column is
+    # then that state's own consolidation at its own base year, which is also
+    # the year its portfolio weights come from.
+    yr_of = ({s: int(year[s]) for s in state_names} if isinstance(year, dict)
+             else {s: int(year) for s in state_names})
+    missing = [s for s in state_names
+               if not len(raw_full[(raw_full['state'] == s)
+                                   & (raw_full['year'] == yr_of[s])])]
     if missing:
-        raise ValueError(f"no {yr} data for: {missing}")
+        raise ValueError(f"no data for: {[(s, yr_of[s]) for s in missing]}")
 
     labels, shares, totals, selected, omitted = {}, {}, {}, {}, {}
     for s in state_names:
-        sub = d[d['state'] == s]
+        sub = raw_full[(raw_full['state'] == s) & (raw_full['year'] == yr_of[s])]
         total = float(sub.loc[sub['cat_tax'] == 'TOTAL', 'rev'].sum())
         cats = sub[sub['cat_tax'] != 'TOTAL']
         sh = cats.groupby('cat_tax')['rev'].sum() / total * 100.0
@@ -809,15 +819,22 @@ def table_i(state_names, year=2013, target=90.0, selection=None):
     panel_b = pd.DataFrame(
         rows, index=[labels.get(c, c).split(maxsplit=1)[-1] for c in union] + ['Other'])
 
-    pops = _population_thousands(state_names, yr)
-    tot = pd.DataFrame(
-        {s: [totals[s], pops[s]] for s in state_names},
-        index=[f'{yr} Total Tax Revenue ($Millions)',
-               f'{yr} Population (Thousands)'])
+    pops = {s: _population_thousands([s], yr_of[s])[s] for s in state_names}
+    one_year = len(set(yr_of.values())) == 1
+    pre = f'{next(iter(yr_of.values()))} ' if one_year else 'Start-Year '
+    idx = [f'{pre}Total Tax Revenue ($Millions)', f'{pre}Population (Thousands)']
+    data = {s: [totals[s], pops[s]] for s in state_names}
+    if not one_year:
+        # The group mixes start years, so name each column's base year rather
+        # than implying a single cross-section.
+        idx.insert(0, 'Base Year')
+        for s in state_names:
+            data[s].insert(0, float(yr_of[s]))
+    tot = pd.DataFrame(data, index=idx)
 
     return {'panel_a': panel_a, 'panel_b': panel_b, 'totals': tot,
             'selected': selected, 'omitted': omitted, 'union': union,
-            'labels': labels}
+            'labels': labels, 'years': yr_of}
 
 
 def print_table_i(state_names, year=2013, target=90.0):
