@@ -330,7 +330,7 @@ def weights_initial(wide, order, weight_year):
     composition, which is what the portfolio weight is meant to be.
 
     The same annual shares drive Table I Panel B, so the table and the
-    weights are the same numbers; table_I_IL_LA.py asserts it.
+    weights are the same numbers. _write_table_i asserts it on every export.
     """
     total = wide.loc['TOTAL', weight_year]
     return wide.loc[order, weight_year].values / total
@@ -576,6 +576,20 @@ def _write_table_i(_writer, states, res, target=90.0):
            for a, cfg in states.items()}
     t = table_i(names, years, target, selection=sel)
     pa, pb, tot = t['panel_a'], t['panel_b'], t['totals']
+
+    # Panel B IS the initial allocation in percent, so it must equal the w
+    # vectors the pipeline built. Assert rather than trust: if the selection
+    # rule and the table ever diverge, this fails loudly instead of publishing
+    # a Panel B that disagrees with the Sigma on the next sheet.
+    for _abb, _cfg in states.items():
+        _w = dict(zip(res['order'][_abb], np.asarray(res['w'][_abb], float)))
+        _got = pb[_cfg['name']].to_numpy(dtype=float) / 100.0
+        _want = np.array([_w.get(c, 0.0) for c in t['union']] + [_w['Other']])
+        _gap = float(np.abs(_got - _want).max())
+        if _gap > 1e-12:
+            raise AssertionError(
+                f"Table I Panel B disagrees with the w vector for "
+                f"{_cfg['name']} by {_gap:.3e}")
 
     span = (f"{min(years.values())}" if len(set(years.values())) == 1
             else f"{min(years.values())}-{max(years.values())}")
