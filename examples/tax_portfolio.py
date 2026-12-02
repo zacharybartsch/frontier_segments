@@ -504,6 +504,20 @@ def state_table(res, abb):
     return inputs, sigma
 
 
+def _union_order(selected_lists):
+    """
+    The row order shared by Table I Panel B and Table II: the union of the
+    states' held categories in Census T-code order.
+
+    T-code order is what the published tables use, and it has the property
+    that matters here -- it does not depend on any one state's ranking, so
+    adding a state reorders nothing. Both tables call this, so their rows
+    cannot drift apart. 'Other' is excluded; each caller appends it, and
+    Table II appends 'TOTAL' after that.
+    """
+    return sorted({c for lst in selected_lists for c in lst if c != 'Other'})
+
+
 def table_ii(states, res, percent=True):
     """
     The published Table II: a row per tax source over the union of the group's
@@ -515,19 +529,15 @@ def table_ii(states, res, percent=True):
     0.0 is a real share of revenue, here there is no moment to report because
     the source sits inside that state's 'Other'.
 
-    Row order follows the first state's ranking, with sources only later states
-    hold appended in their own order, then 'Other', then 'Total'. Growth and
+    Rows are in Census T-code order via _union_order, the same order Table I
+    Panel B uses, then 'Other', then 'Total'. The two tables therefore line up
+    row for row, and neither depends on any one state's ranking. Growth and
     Standard Deviation are scaled to percent when `percent`; Sharpe Ratio is a
     ratio of the two and is never scaled.
     """
     frames = {abb: state_table(res, abb)[0] for abb in states}
 
-    seq = []
-    for abb in states:
-        for c in res['order'][abb]:
-            if c not in seq and c != 'Other':
-                seq.append(c)
-    seq += ['Other', 'TOTAL']
+    seq = _union_order(res['order'][abb] for abb in states) + ['Other', 'TOTAL']
 
     cols, data = [], {}
     for abb in states:
@@ -785,7 +795,7 @@ def table_i(state_names, year=2013, target=90.0, selection=None):
     panel_a.index = [f"{c}  {labels.get(c, c).split(maxsplit=1)[-1]}"
                      for c in panel_a.index]
 
-    union = sorted({c for s in state_names for c in selected[s]})
+    union = _union_order(selected[s] for s in state_names)
     rows = {}
     for s in state_names:
         own = set(selected[s])
