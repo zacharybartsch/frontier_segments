@@ -110,6 +110,7 @@ raw_full = raw_full[raw_full['state'].notna() & (raw_full['state'] != '')]
 
 # ── 1b. Derive each state's held categories ─────────────────────────────────
 TARGET_OTHER = 10.0      # 'Other' aims for this percent of start-year revenue
+R_F = 0.0                # risk-free rate for the Sharpe measures
 
 
 def _window_frames(name, y0, y1):
@@ -649,11 +650,232 @@ def _write_table_i(_writer, states, res, target=90.0):
     ws.column_dimensions['B'].width = 58
 
 
-def export_group(states, res, out_path):
+# Reference allocations, in the order frontier_segments builds them, which is
+# also the order the published tables and Figure II number them.
+_REF_NUM = ['i)', 'ii)', 'iii)', 'iv)', 'v)', 'vi)']
+_REF_WHAT = ['Maximum growth rate conditional on variance',
+             'Minimum variance conditional on growth rate',
+             'Global minimum variance',
+             'Global maximum growth rate',
+             'Maximum Sharpe',
+             'EF with minimum Dissimilarity Index']
+
+
+def _pct(v):
+    """A measure as a percent, with the degenerate cases reported as 100."""
+    if v is None:
+        # rho is a percentile within the feasible range at a fixed sigma (or a
+        # fixed r). At the global minimum variance that range of returns
+        # collapses to a point, and at the global maximum return the range of
+        # sigmas does, so the percentile is 0/0. The portfolio does attain the
+        # best value available to it, so it is reported as 100 -- which is the
+        # convention the published tables use.
+        return 100.0
+    return float(v) * 100.0
+
+
+def performance_frames(states, res, rf=R_F):
+    """
+    Build Table III (absolute) and Table IV (quasi-relative) for a group.
+
+    Returns {abb: {'abs': rows, 'quasi': rows, 'year': int}} where each `rows`
+    is a list of (label, allocation_value, [(value, delta), ...]) over the six
+    reference allocations, and a weight block keyed by category code.
+
+    Every column is one reference allocation from frontier_segments'
+    _reference_portfolios, in its construction order, so the numerals here
+    mean what they mean in Figure II and in the published tables.
+    """
+    import frontier_segments.frontier_segments as fs
+
+    out = {}
+    for abb, cfg in states.items():
+        mu = np.asarray(res['mu'][abb], dtype=float)
+        Sigma = np.asarray(res['sigma'][abb], dtype=float)
+        w_o = np.asarray(res['w'][abb], dtype=float)
+        order = list(res['order'][abb])
+        cloud = fs.compute_cloud(mu, Sigma)
+        refs = fs._reference_portfolios(cloud, w_o, rf=rf)
+
+        def moments(w):
+            r = float(w @ mu) * 100.0
+            sd = float(np.sqrt(max(w @ Sigma @ w, 0.0))) * 100.0
+            return r, sd, (r - rf * 100.0) / sd if sd > 0 else float('nan')
+
+        q_o = fs.quasi_relative_performance(cloud, w_o, sd=True, rf=rf,
+                                            verbose=False)
+        r_o, sd_o, sh_o = moments(w_o)
+
+        cols = []
+        for ref in refs:
+            if ref['w'] is None:
+                cols.append(None)
+                continue
+            w_k = np.asarray(ref['w'], dtype=float)
+            r_k, sd_k, sh_k = moments(w_k)
+            q_k = fs.quasi_relative_performance(cloud, w_k, sd=True, rf=rf,
+                                                verbose=False)
+            cols.append({
+                'w': dict(zip(order, w_k * 100.0)),
+                'moments': (r_k, sd_k, sh_k),
+                'quasi': (_pct(q_k['gamma_r']), _pct(q_k['gamma_sigma']),
+                          _pct(q_k['gamma_sharpe']), _pct(q_k['rho_r']),
+                          _pct(q_k['rho_sigma'])),
+                # Dissimilarity is half the L1 distance between the two
+                # allocations, i.e. the total weight that has to move.
+                'diss': 0.5 * float(np.abs(w_k - w_o).sum()) * 100.0,
+            })
+
+        out[abb] = {
+            'year': cfg['start_year'],
+            'obs_w': dict(zip(order, w_o * 100.0)),
+            'obs_moments': (r_o, sd_o, sh_o),
+            'obs_quasi': (_pct(q_o['gamma_r']), _pct(q_o['gamma_sigma']),
+                          _pct(q_o['gamma_sharpe']), _pct(q_o['rho_r']),
+                          _pct(q_o['rho_sigma'])),
+            'cols': cols,
+        }
+    return out
+
+
+def _write_performance(_writer, states, res, rf=R_F):
+    """
+    Write 'Table III' and 'Table IV' in the published layout.
+
+    One panel per state, stacked. Columns are the observed allocation, then
+    each reference allocation beside its difference from the observed, so a
+    reader compares down a pair rather than across the sheet.
+    """
+    try:
+        data = performance_frames(states, res, rf=rf)
+    except ImportError:
+        print("SKIPPED Tables III and IV: frontier_segments is not importable.")
+        return
+
+    union = _union_order(res['order'][a] for a in states)
+    wrows = union + ['Other']
+    panels = ['Panel A', 'Panel B', 'Panel C', 'Panel D']
+    D = '\u0394'
+
+    def header(ws, r, year):
+        ws.cell(r, 3, year)
+        ws.cell(r + 1, 3, 'Allocation')
+        for j, num in enumerate(_REF_NUM):
+            ws.cell(r + 1, 4 + 2 * j, num)
+            ws.cell(r + 1, 5 + 2 * j, D)
+
+    def pair(ws, r, c, val, obs, fmt):
+        """A reference value and its difference from the observed allocation."""
+        if val is None or (isinstance(val, float) and np.isnan(val)):
+            ws.cell(r, c, '-')
+            ws.cell(r, c + 1, '-')
+            return
+        ws.cell(r, c, val).number_format = fmt
+        if obs is None or (isinstance(obs, float) and np.isnan(obs)):
+            ws.cell(r, c + 1, '-')
+        else:
+            ws.cell(r, c + 1, val - obs).number_format = fmt
+
+    # ── Table III ───────────────────────────────────────────────────────────
+    ws = _writer.book.create_sheet('Table III')
+    _writer.sheets['Table III'] = ws
+    ws.cell(1, 2, 'Table III: State Tax Portfolio Absolute Performance Measures')
+    r = 3
+    for p, (abb, cfg) in zip(panels, states.items()):
+        d = data[abb]
+        ws.cell(r, 2, f"{p}: {cfg['name']}")
+        header(ws, r, d['year'])
+        r += 2
+        for i, (lbl, fmt) in enumerate((('Growth rate', '0.00'),
+                                        ('Standard Deviation', '0.00'),
+                                        ('Sharpe', '0.00'))):
+            ws.cell(r, 2, lbl)
+            ws.cell(r, 3, d['obs_moments'][i]).number_format = fmt
+            for j, col in enumerate(d['cols']):
+                pair(ws, r, 4 + 2 * j,
+                     None if col is None else col['moments'][i],
+                     d['obs_moments'][i], fmt)
+            r += 1
+        ws.cell(r, 3, 'Weights')
+        r += 1
+        for code in wrows:
+            ws.cell(r, 2, cat_label(code))
+            held = code in d['obs_w']
+            if held:
+                ws.cell(r, 3, d['obs_w'][code]).number_format = '0.0'
+            else:
+                ws.cell(r, 3, '-')
+            for j, col in enumerate(d['cols']):
+                pair(ws, r, 4 + 2 * j,
+                     None if (col is None or not held) else col['w'][code],
+                     d['obs_w'].get(code), '0.0')
+            r += 1
+        r += 2
+
+    # ── Table IV ────────────────────────────────────────────────────────────
+    ws = _writer.book.create_sheet('Table IV')
+    _writer.sheets['Table IV'] = ws
+    ws.cell(1, 2,
+            'Table IV: State Tax Portfolio Quasi-Relative Performance Measures')
+    qlabels = ['\u03b3^r', '\u03b3^\u03c3', '\u03b3^Sharpe',
+               '\u03c1^r_\u03c3o', '\u03c1^\u03c3_ro']
+    r = 3
+    for p, (abb, cfg) in zip(panels, states.items()):
+        d = data[abb]
+        ws.cell(r, 2, f"{p}: {cfg['name']}")
+        header(ws, r, d['year'])
+        r += 2
+        for i, lbl in enumerate(qlabels):
+            if i == 3:
+                r += 1                       # the published gap before rho
+            ws.cell(r, 2, lbl)
+            ws.cell(r, 3, d['obs_quasi'][i]).number_format = '0.0'
+            for j, col in enumerate(d['cols']):
+                pair(ws, r, 4 + 2 * j,
+                     None if col is None else col['quasi'][i],
+                     d['obs_quasi'][i], '0.0')
+            r += 1
+        r += 1
+        ws.cell(r, 2, 'Dissimilarity')
+        ws.cell(r, 3, 0.0).number_format = '0.0'
+        for j, col in enumerate(d['cols']):
+            # Dissimilarity is already a difference from the observed
+            # allocation, so it has no delta of its own.
+            if col is None:
+                ws.cell(r, 4 + 2 * j, '-')
+            else:
+                ws.cell(r, 4 + 2 * j, col['diss']).number_format = '0.0'
+        r += 3
+
+    for name in ('Table III', 'Table IV'):
+        w = _writer.sheets[name]
+        w.column_dimensions['B'].width = 42
+        w.column_dimensions['C'].width = 11
+        note = max(c.row for col in w.iter_cols(min_col=2, max_col=2)
+                   for c in col if c.value is not None) + 2
+        w.cell(note, 2,
+               'Columns are the six reference allocations in the order '
+               'Figure II numbers them: ' +
+               '; '.join(f'{n} {t}' for n, t in zip(_REF_NUM, _REF_WHAT)) + '.')
+        w.cell(note + 1, 2,
+               "Each reference is shown beside its difference from the "
+               "observed allocation. A '-' marks a source the state does not "
+               "hold separately, or a measure that does not exist for that "
+               "reference.")
+    print('Wrote Tables III and IV')
+
+
+def export_group(states, res, out_path, with_performance=False):
     """
     Write one workbook per group: a 'Table I' sheet and a 'Table II' sheet in
     the published layouts, then a sheet per state holding that state's inputs
     in columns with its covariance matrix below.
+
+    `with_performance` adds Tables III and IV, the absolute and quasi-relative
+    measures against the six reference allocations. They are written only for
+    the primary group, which is the one given the full treatment; computing
+    them needs frontier_segments, and the export says so and carries on if it
+    is not importable.
     """
     # A workbook open in Excel is locked against writing. That must not break
     # the import: these modules are run by drivers (the figure and applied-
@@ -701,6 +923,18 @@ def export_group(states, res, out_path):
                 for c in row:
                     c.number_format = '0.000000'
             ws.column_dimensions['A'].width = 12
+
+        if with_performance:
+            _write_performance(_writer, states, res)
+
+        # The table sheets are created after the per-state ones, so put them
+        # back in reading order: Table I, II, III, IV, then the states.
+        book = _writer.book
+        tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
+        rest = [w for w in book._sheets if w not in tabs]
+        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4}
+        tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
+        book._sheets = tabs + rest
 
     print(f"\nExported arrays to {out_path}")
 
@@ -905,5 +1139,6 @@ def print_table_i(state_names, year=2013, target=90.0):
 # section 9 to already be defined.
 if EXPORT_NP:
     OUT_DIR.mkdir(exist_ok=True)
-    export_group(STATES_PRIMARY,   primary,   OUT_DIR / 'tax_portfolio_arrays_primary.xlsx')
+    export_group(STATES_PRIMARY,   primary,   OUT_DIR / 'tax_portfolio_arrays_primary.xlsx',
+                 with_performance=True)
     export_group(STATES_SECONDARY, secondary, OUT_DIR / 'tax_portfolio_arrays_secondary.xlsx')

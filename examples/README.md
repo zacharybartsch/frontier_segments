@@ -81,7 +81,7 @@ In `examples/output/`:
 
 | File | Contents |
 |---|---|
-| `tax_portfolio_arrays_primary.xlsx` | `Table I` and `Table II` in the published layouts, then a sheet per primary state: growth, standard deviation, Sharpe ratio and weight in columns, with Σ below |
+| `tax_portfolio_arrays_primary.xlsx` | `Table I`–`Table IV` in the published layouts, then a sheet per primary state: growth, standard deviation, Sharpe ratio and weight in columns, with Σ below. `Table III` is the absolute measures and `Table IV` the quasi-relative ones, each reference allocation shown beside its difference from the observed allocation |
 | `tax_portfolio_arrays_secondary.xlsx` | Same, for the ten secondary states. `Table I` is a single block; where the group mixes start years a `Base Year` row names each column's, since selection is fixed at each state's own start year |
 | `applied_methods_primary.xlsx` | Absolute, quasi-relative and relative tables for IL and LA |
 | `applied_methods_secondary.xlsx` | One summary row per secondary state |
