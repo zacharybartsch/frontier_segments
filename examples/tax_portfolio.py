@@ -655,6 +655,19 @@ def export_group(states, res, out_path):
     the published layouts, then a sheet per state holding that state's inputs
     in columns with its covariance matrix below.
     """
+    # A workbook open in Excel is locked against writing. That must not break
+    # the import: these modules are run by drivers (the figure and applied-
+    # methods scripts) that only want mu, Sigma and w, and the person reading
+    # the previous export should not have to close it first.
+    try:
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(out_path, 'a+b'):
+            pass
+    except PermissionError:
+        print(f"SKIPPED {out_path.name}: open in Excel, so it could not be "
+              f"rewritten. Close it and rerun to refresh.")
+        return
+
     with pd.ExcelWriter(out_path, engine='openpyxl') as _writer:
         _write_table_i(_writer, states, res)
 
