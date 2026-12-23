@@ -865,14 +865,182 @@ def _write_performance(_writer, states, res, rf=R_F):
     print('Wrote Tables III and IV')
 
 
+# Row order of Table V, as the published table stacks it: the three
+# percentile measures, then the two domination shares, then their own
+# percentiles. Each key is what relative_performance returns it under.
+_REL_ROWS = [('P\u207b_r(w\u2092)',   'P_r_minus'),
+             ('P\u207a_\u03c3(w\u2092)',  'P_sigma_plus'),
+             ('P\u207b_SR(w\u2092)',  'P_sharpe_minus'),
+             None,                                   # published gap
+             ('A(w\u2092)',            'A_i'),
+             ('F(w\u2092)',            'F_i'),
+             None,                                   # published gap
+             ('Q_A(w\u2092)',          'Q_A'),
+             ('Q_F(w\u2092)',          'Q_F')]
+
+_REL_KEY = [
+    ('P\u207b_r(w\u2092)',  'Percentile of observed growth among feasible allocations'),
+    ('P\u207a_\u03c3(w\u2092)',
+     'Inverse percentile of observed standard deviation among feasible allocations'),
+    ('P\u207b_SR(w\u2092)', 'Percentile of observed Sharpe ratio among feasible allocations'),
+    ('A(w\u2092)',  'Proportion of feasible allocations that strictly dominate the '
+                 'observed allocation'),
+    ('F(w\u2092)',  'Proportion of feasible allocations that are strictly dominated by '
+                 'the observed allocation'),
+    ('Q_A(w\u2092)', 'Inverse percentile of A(w\u2092) among feasible allocations'),
+    ('Q_F(w\u2092)', 'Percentile of F(w\u2092) among feasible allocations'),
+]
+
+
+def relative_frames(states, res, rf=R_F, n_points=None, verbose=True):
+    """
+    Build Table V for a group: the relative performance measures of §3.4.
+
+    Where Table IV places an allocation against the frontier, these place it
+    against the whole feasible set -- the share of long-only allocations it
+    beats, the share that strictly dominate it, and where those shares
+    themselves fall in their own distributions.
+
+    Returns {abb: {'year', 'obs', 'cols', 'M'}} where 'obs' and each entry of
+    'cols' is a dict keyed by the seven measure names, already in percent.
+    'cols' runs over the six reference allocations in the construction order
+    the rest of the tables and Figure II use.
+    """
+    import frontier_segments.frontier_segments as fs
+
+    out = {}
+    for abb, cfg in states.items():
+        mu = np.asarray(res['mu'][abb], dtype=float)
+        Sigma = np.asarray(res['sigma'][abb], dtype=float)
+        w_o = np.asarray(res['w'][abb], dtype=float)
+        cloud = fs.compute_cloud(mu, Sigma)
+        kw = {} if n_points is None else {'n_points': n_points}
+        rp = fs.relative_performance(cloud, w_o, rf=rf, reference=True,
+                                     verbose=False, **kw)
+        keys = [k for _, k in (x for x in _REL_ROWS if x)]
+        out[abb] = {
+            'year': cfg['start_year'],
+            'obs': {k: _pct(rp[k]) for k in keys},
+            'cols': [{k: _pct(c[k]) for k in keys}
+                     for c in rp['reference_columns']],
+            'M': rp['M'],
+            # The measured step from M/4 to M points, and the point set's own
+            # P_r_minus against its exactly known convex-hull value. Nothing
+            # is sampled, so these are measured errors, not standard errors.
+            'convergence': rp['convergence'],
+            'gauge': rp['sobol_gauge']['gap'],
+        }
+        if verbose:
+            print(f"  Table V {abb}: M={rp['M']:,}, "
+                  f"gauge gap {rp['sobol_gauge']['gap']:+.1e}")
+    return out
+
+
+def _write_relative(_writer, states, res, rf=R_F, n_points=None):
+    """
+    Write 'Table V' in the published layout.
+
+    One panel per state, columns the observed allocation then each reference
+    allocation beside its difference from the observed, and the key beneath.
+    """
+    try:
+        data = relative_frames(states, res, rf=rf, n_points=n_points)
+    except ImportError:
+        print('SKIPPED Table V: frontier_segments is not importable.')
+        return
+
+    panels = ['Panel A', 'Panel B', 'Panel C', 'Panel D']
+    D = '\u0394'
+    ws = _writer.book.create_sheet('Table V')
+    _writer.sheets['Table V'] = ws
+    ws.cell(1, 2, 'Table V: State Tax Portfolio Relative Performance Measures')
+
+    r = 3
+    for p, (abb, cfg) in zip(panels, states.items()):
+        d = data[abb]
+        ws.cell(r, 2, f"{p}: {cfg['name']}")
+        ws.cell(r, 3, d['year'])
+        ws.cell(r + 1, 3, 'Allocation')
+        for j, num in enumerate(_REL_NUMS := _REF_NUM):
+            ws.cell(r + 1, 4 + 2 * j, num)
+            ws.cell(r + 1, 5 + 2 * j, D)
+        r += 2
+        for row in _REL_ROWS:
+            if row is None:
+                r += 1               # the published gap between measure blocks
+                continue
+            lbl, key = row
+            obs = d['obs'][key]
+            ws.cell(r, 2, lbl)
+            ws.cell(r, 3, obs).number_format = '0.0'
+            for j, col in enumerate(d['cols']):
+                v = col[key]
+                if v is None:
+                    ws.cell(r, 4 + 2 * j, '-')
+                    ws.cell(r, 5 + 2 * j, '-')
+                else:
+                    ws.cell(r, 4 + 2 * j, v).number_format = '0.0'
+                    ws.cell(r, 5 + 2 * j, v - obs).number_format = '0.0'
+            r += 1
+        r += 2
+
+    # ── source, note and key ────────────────────────────────────────────────
+    yr = {abb: (cfg['start_year'], cfg['end_year']) for abb, cfg in states.items()}
+    span = '; '.join(f"{states[a]['name']} {y0}-{y1}" for a, (y0, y1) in yr.items())
+    Ms = '; '.join(f"{states[a]['name']} {data[a]['M']:,}" for a in states)
+    r += 1
+    ws.cell(r, 2, 'Source: Quarterly Summary of State & Local Tax Revenue '
+                  '(US Census Bureau).')
+    ws.cell(r + 1, 2,
+            'Note: Returns are the arithmetic average annual growth rate over '
+            f'{span}. Standard deviation is calculated from quarterly '
+            'year-over-year growth rates. The Sharpe ratio assumes a zero '
+            f'risk-free rate. Deltas are the difference relative to the '
+            f"{data[next(iter(states))]['year']} allocation.")
+    # The published table counts on a uniform lattice; this run does not, and
+    # saying so is the honest footnote. A(w) and F(w) depend on w only through
+    # (r, sigma), so the integrand is two-dimensional however many assets
+    # there are, and an unscrambled Sobol set's low-dimensional projections
+    # are well distributed where a grid's are not. It is not Monte Carlo:
+    # no seed, no sampling variance, bit-identical on every run.
+    ws.cell(r + 2, 2,
+            f'A, F, Q_A and Q_F are counted by exact two-dimensional dominance '
+            f'on an unscrambled Sobol point set of feasible allocations '
+            f'({Ms} points). P\u207b_r is exact, a convex-hull polytope volume; '
+            f'P\u207a_\u03c3 and P\u207b_SR are Gauss-Legendre quadrature over an '
+            f'analytic reduction.')
+    gaps = '; '.join(
+        f"{states[a]['name']} {data[a]['gauge']:+.1e} gauge, "
+        f"Q_A step {data[a]['convergence']['Q_A']:.1e}" for a in states)
+    ws.cell(r + 3, 2,
+            f'Measured error, not a sampling bound: {gaps}. The gauge is the '
+            'point set\'s own P\u207b_r against its exactly known value; the step '
+            'is the change from a quarter of the points to all of them.')
+    r += 5
+    ws.cell(r, 2, 'Key:')
+    r += 1
+    for n, t in zip(_REF_NUM, _REF_WHAT):
+        ws.cell(r, 2, f'{n.rstrip(")")}: {t}')
+        r += 1
+    r += 1
+    for lbl, t in _REL_KEY:
+        ws.cell(r, 2, f'{lbl}: {t}')
+        r += 1
+
+    ws.column_dimensions['B'].width = 42
+    ws.column_dimensions['C'].width = 11
+    print('Wrote Table V')
+
+
 def export_group(states, res, out_path, with_performance=False):
     """
     Write one workbook per group: a 'Table I' sheet and a 'Table II' sheet in
     the published layouts, then a sheet per state holding that state's inputs
     in columns with its covariance matrix below.
 
-    `with_performance` adds Tables III and IV, the absolute and quasi-relative
-    measures against the six reference allocations. They are written only for
+    `with_performance` adds Tables III, IV and V: the absolute and
+    quasi-relative measures against the six reference allocations, and the
+    relative measures against the whole feasible set. They are written only for
     the primary group, which is the one given the full treatment; computing
     them needs frontier_segments, and the export says so and carries on if it
     is not importable.
@@ -926,13 +1094,14 @@ def export_group(states, res, out_path, with_performance=False):
 
         if with_performance:
             _write_performance(_writer, states, res)
+            _write_relative(_writer, states, res)
 
         # The table sheets are created after the per-state ones, so put them
-        # back in reading order: Table I, II, III, IV, then the states.
+        # back in reading order: Table I, II, III, IV, V, then the states.
         book = _writer.book
         tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
         rest = [w for w in book._sheets if w not in tabs]
-        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4}
+        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5}
         tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
         book._sheets = tabs + rest
 
