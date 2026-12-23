@@ -892,7 +892,8 @@ _REL_KEY = [
 ]
 
 
-def relative_frames(states, res, rf=R_F, n_points=None, verbose=True):
+def relative_frames(states, res, rf=R_F, n_points=None, method='sobol',
+                    verbose=True):
     """
     Build Table V for a group: the relative performance measures of §3.4.
 
@@ -900,6 +901,14 @@ def relative_frames(states, res, rf=R_F, n_points=None, verbose=True):
     against the whole feasible set -- the share of long-only allocations it
     beats, the share that strictly dominate it, and where those shares
     themselves fall in their own distributions.
+
+    Every measure is a proportion of one reference population: the
+    allocations of an unscrambled Sobol point set on the weight simplex.
+    Each is a count of the allocations meeting its condition -- nothing is
+    integrated. `method='sobol'` is what holds the three P measures to that
+    same population; the package's 'analytic' alternative computes them by
+    convex-hull volume and Gauss-Legendre quadrature instead, which belongs
+    in an appendix cross-check rather than in these panels.
 
     Returns {abb: {'year', 'obs', 'cols', 'M'}} where 'obs' and each entry of
     'cols' is a dict keyed by the seven measure names, already in percent.
@@ -916,7 +925,7 @@ def relative_frames(states, res, rf=R_F, n_points=None, verbose=True):
         cloud = fs.compute_cloud(mu, Sigma)
         kw = {} if n_points is None else {'n_points': n_points}
         rp = fs.relative_performance(cloud, w_o, rf=rf, reference=True,
-                                     verbose=False, **kw)
+                                     method=method, verbose=False, **kw)
         keys = [k for _, k in (x for x in _REL_ROWS if x)]
         out[abb] = {
             'year': cfg['start_year'],
@@ -924,19 +933,21 @@ def relative_frames(states, res, rf=R_F, n_points=None, verbose=True):
             'cols': [{k: _pct(c[k]) for k in keys}
                      for c in rp['reference_columns']],
             'M': rp['M'],
-            # The measured step from M/4 to M points, and the point set's own
-            # P_r_minus against its exactly known convex-hull value. Nothing
-            # is sampled, so these are measured errors, not standard errors.
+            # The measured step from M/4 to M allocations, and the point
+            # set's own P_r_minus against the one value that is known in
+            # closed form. The set is unscrambled and seedless, so nothing is
+            # sampled: these are measured errors, not standard errors.
             'convergence': rp['convergence'],
             'gauge': rp['sobol_gauge']['gap'],
         }
         if verbose:
-            print(f"  Table V {abb}: M={rp['M']:,}, "
-                  f"gauge gap {rp['sobol_gauge']['gap']:+.1e}")
+            print(f"  Table V {abb}: {rp['M']:,} allocations, "
+                  f"Q_A step {rp['convergence']['Q_A']:.1e}")
     return out
 
 
-def _write_relative(_writer, states, res, rf=R_F, n_points=None):
+def _write_relative(_writer, states, res, rf=R_F, n_points=None,
+                    method='sobol'):
     """
     Write 'Table V' in the published layout.
 
@@ -944,7 +955,8 @@ def _write_relative(_writer, states, res, rf=R_F, n_points=None):
     allocation beside its difference from the observed, and the key beneath.
     """
     try:
-        data = relative_frames(states, res, rf=rf, n_points=n_points)
+        data = relative_frames(states, res, rf=rf, n_points=n_points,
+                               method=method)
     except ImportError:
         print('SKIPPED Table V: frontier_segments is not importable.')
         return
@@ -997,25 +1009,24 @@ def _write_relative(_writer, states, res, rf=R_F, n_points=None):
             'year-over-year growth rates. The Sharpe ratio assumes a zero '
             f'risk-free rate. Deltas are the difference relative to the '
             f"{data[next(iter(states))]['year']} allocation.")
-    # The published table counts on a uniform lattice; this run does not, and
-    # saying so is the honest footnote. A(w) and F(w) depend on w only through
-    # (r, sigma), so the integrand is two-dimensional however many assets
-    # there are, and an unscrambled Sobol set's low-dimensional projections
-    # are well distributed where a grid's are not. It is not Monte Carlo:
-    # no seed, no sampling variance, bit-identical on every run.
+    # Every measure here is a proportion of the same reference population:
+    # the allocations of an unscrambled Sobol point set on the weight
+    # simplex. Each is a count of the allocations meeting its condition --
+    # nothing is integrated, and no quadrature is involved. Unscrambled and
+    # seedless, so the counts are bit-identical on every run.
     ws.cell(r + 2, 2,
-            f'A, F, Q_A and Q_F are counted by exact two-dimensional dominance '
-            f'on an unscrambled Sobol point set of feasible allocations '
-            f'({Ms} points). P\u207b_r is exact, a convex-hull polytope volume; '
-            f'P\u207a_\u03c3 and P\u207b_SR are Gauss-Legendre quadrature over an '
-            f'analytic reduction.')
+            f'All seven measures are proportions of one reference population: '
+            f'the allocations of an unscrambled Sobol point set on the weight '
+            f'simplex ({Ms} allocations). Each measure counts the allocations '
+            f'meeting its condition. The point set carries no seed and is not '
+            f'scrambled, so the counts are reproducible exactly.')
     gaps = '; '.join(
-        f"{states[a]['name']} {data[a]['gauge']:+.1e} gauge, "
-        f"Q_A step {data[a]['convergence']['Q_A']:.1e}" for a in states)
+        f"{states[a]['name']} {data[a]['convergence']['Q_A']:.1e}"
+        for a in states)
     ws.cell(r + 3, 2,
-            f'Measured error, not a sampling bound: {gaps}. The gauge is the '
-            'point set\'s own P\u207b_r against its exactly known value; the step '
-            'is the change from a quarter of the points to all of them.')
+            'Measured, not a sampling bound: going from a quarter of the '
+            f'allocations to all of them moves Q_A by {gaps}. The point set '
+            'is deterministic, so there is no sampling variance to report.')
     r += 5
     ws.cell(r, 2, 'Key:')
     r += 1
