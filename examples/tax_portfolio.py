@@ -1043,15 +1043,139 @@ def _write_relative(_writer, states, res, rf=R_F, n_points=None,
     print('Wrote Table V')
 
 
+# Table VI reads DOWN in Q_A and so UP in A: Q_A(w) is an inverse
+# percentile, the share of allocations whose A is at least this one's, so
+# Q_A = 90 is the allocation beaten by most of the set -- A at its 10th
+# percentile -- and Q_A = 10 is A at its 90th.
+_QA_ROWS = [90, 80, 70, 60, 50, 40, 30, 20, 10]
+
+
+def dominating_frames(states, res, n_points=None, verbose=True):
+    """
+    Build Table VI for a group: the distribution of A(w) over the feasible set.
+
+    Tables IV and V score one allocation. This describes the population those
+    scores are read against -- A(w) evaluated at EVERY allocation in the
+    Sobol point set, summarised by its Q_A quantiles and its moments.
+
+    Returns {abb: {'q': {Q_A: A percent}, 'stats': {...}, 'M': int}}.
+
+    The moments are population moments, not sample estimates: the point set
+    is the reference population by construction, not a draw from one, so
+    there is nothing to correct a denominator for. Kurtosis is excess
+    (normal = 0).
+    """
+    import frontier_segments.frontier_segments as fs
+
+    out = {}
+    for abb in states:
+        mu = np.asarray(res['mu'][abb], dtype=float)
+        Sigma = np.asarray(res['sigma'][abb], dtype=float)
+        cloud = fs.compute_cloud(mu, Sigma)
+        M = fs._SOBOL_DEFAULT if n_points is None else n_points
+        _m, M = fs._sobol_pow2(M)
+        r_vec, sig_vec = fs._sobol_moments(len(mu), M, mu, cloud['chol_L'],
+                                           verbose=False)
+        A_all, _F = fs._a_f_lattice(r_vec, sig_vec)
+        del r_vec, sig_vec, _F
+        A = A_all * 100.0
+
+        # Q_A = q means "at least q percent of allocations have A this big or
+        # bigger", so the A that sits there is the (100 - q)th percentile.
+        qs = np.quantile(A, [1.0 - q / 100.0 for q in _QA_ROWS])
+        d = A - A.mean()
+        sd = float(np.sqrt((d ** 2).mean()))
+        out[abb] = {
+            'q': dict(zip(_QA_ROWS, (float(v) for v in qs))),
+            'stats': {
+                'Minimum': float(A.min()),
+                'Maximum': float(A.max()),
+                'Mean': float(A.mean()),
+                'Standard Deviation': sd,
+                'Skewness': float((d ** 3).mean() / sd ** 3) if sd > 0 else 0.0,
+                'Kurtosis': float((d ** 4).mean() / sd ** 4 - 3.0) if sd > 0 else 0.0,
+            },
+            'M': int(M),
+        }
+        del A, A_all, d
+        if verbose:
+            print(f"  Table VI {abb}: {M:,} allocations, "
+                  f"mean A {out[abb]['stats']['Mean']:.2f}%")
+    return out
+
+
+_VI_STATS = ['Minimum', 'Maximum', 'Mean', 'Standard Deviation',
+             'Skewness', 'Kurtosis']
+
+
+def _write_dominating(_writer, states, res, n_points=None):
+    """Write 'Table VI' in the published layout: states across, Q_A down."""
+    try:
+        data = dominating_frames(states, res, n_points=n_points)
+    except ImportError:
+        print('SKIPPED Table VI: frontier_segments is not importable.')
+        return
+
+    ws = _writer.book.create_sheet('Table VI')
+    _writer.sheets['Table VI'] = ws
+    ws.cell(1, 2, 'Table VI: Distribution of Dominating Portfolios, A(w)')
+
+    # One column per state, headed by its name over the measure it holds.
+    for j, (abb, cfg) in enumerate(states.items()):
+        ws.cell(3, 3 + j, cfg['name'])
+        ws.cell(4, 3 + j, 'A(w)')
+    ws.cell(4, 2, 'Q_A(w)')
+
+    r = 5
+    for q in _QA_ROWS:
+        ws.cell(r, 2, q)
+        for j, abb in enumerate(states):
+            ws.cell(r, 3 + j, data[abb]['q'][q]).number_format = '0.00'
+        r += 1
+
+    r += 1
+    ws.cell(r, 2, 'Statistics')
+    r += 1
+    for name in _VI_STATS:
+        ws.cell(r, 2, name)
+        for j, abb in enumerate(states):
+            ws.cell(r, 3 + j, data[abb]['stats'][name]).number_format = '0.00'
+        r += 1
+    ws.cell(r, 2, 'N')
+    for j, abb in enumerate(states):
+        ws.cell(r, 3 + j, data[abb]['M']).number_format = '#,##0'
+
+    r += 2
+    ws.cell(r, 2, 'Source: Quarterly Summary of State & Local Tax Revenue '
+                  '(US Census Bureau).')
+    Ms = {data[a]['M'] for a in states}
+    ws.cell(r + 1, 2,
+            ('The number of Sobol observations for both states is '
+             f'{Ms.pop():,}.' if len(Ms) == 1 else
+             'Sobol observations: '
+             + '; '.join(f"{states[a]['name']} {data[a]['M']:,}" for a in states)
+             + '.'))
+    ws.cell(r + 2, 2,
+            'Q_A(w) is an inverse percentile: the share of feasible '
+            'allocations whose A is at least as large, so Q_A = 90 is read '
+            'against A at its 10th percentile. Moments are population '
+            'moments over the point set; kurtosis is excess.')
+    ws.column_dimensions['B'].width = 24
+    for j in range(len(states)):
+        ws.column_dimensions[chr(ord('C') + j)].width = 13
+    print('Wrote Table VI')
+
+
 def export_group(states, res, out_path, with_performance=False):
     """
     Write one workbook per group: a 'Table I' sheet and a 'Table II' sheet in
     the published layouts, then a sheet per state holding that state's inputs
     in columns with its covariance matrix below.
 
-    `with_performance` adds Tables III, IV and V: the absolute and
-    quasi-relative measures against the six reference allocations, and the
-    relative measures against the whole feasible set. They are written only for
+    `with_performance` adds Tables III to VI: the absolute and
+    quasi-relative measures against the six reference allocations, the
+    relative measures against the whole feasible set, and the distribution
+    of A(w) over that set. They are written only for
     the primary group, which is the one given the full treatment; computing
     them needs frontier_segments, and the export says so and carries on if it
     is not importable.
@@ -1106,13 +1230,14 @@ def export_group(states, res, out_path, with_performance=False):
         if with_performance:
             _write_performance(_writer, states, res)
             _write_relative(_writer, states, res)
+            _write_dominating(_writer, states, res)
 
         # The table sheets are created after the per-state ones, so put them
         # back in reading order: Table I, II, III, IV, V, then the states.
         book = _writer.book
         tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
         rest = [w for w in book._sheets if w not in tabs]
-        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5}
+        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6}
         tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
         book._sheets = tabs + rest
 
