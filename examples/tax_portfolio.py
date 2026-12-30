@@ -887,7 +887,8 @@ _REL_KEY = [
                  'observed allocation'),
     ('F(w\u2092)',  'Proportion of feasible allocations that are strictly dominated by '
                  'the observed allocation'),
-    ('Q_A(w\u2092)', 'Inverse percentile of A(w\u2092) among feasible allocations'),
+    ('Q_A(w\u2092)', 'Percentile of A(w\u2092) among feasible allocations; low '
+                 'is near the frontier'),
     ('Q_F(w\u2092)', 'Percentile of F(w\u2092) among feasible allocations'),
 ]
 
@@ -1043,10 +1044,10 @@ def _write_relative(_writer, states, res, rf=R_F, n_points=None,
     print('Wrote Table V')
 
 
-# Table VI reads DOWN in Q_A and so UP in A: Q_A(w) is an inverse
-# percentile, the share of allocations whose A is at least this one's, so
-# Q_A = 90 is the allocation beaten by most of the set -- A at its 10th
-# percentile -- and Q_A = 10 is A at its 90th.
+# Table VI reads DOWN in Q_A and so DOWN in A: Q_A(w) is an ordinary
+# percentile, the share of allocations whose A is no larger than this one's,
+# so Q_A = 90 is A at its 90th percentile -- the allocation dominating more
+# of the set than nine tenths of it -- and Q_A = 10 is A at its 10th.
 _QA_ROWS = [90, 80, 70, 60, 50, 40, 30, 20, 10]
 
 
@@ -1080,9 +1081,9 @@ def dominating_frames(states, res, n_points=None, verbose=True):
         del r_vec, sig_vec, _F
         A = A_all * 100.0
 
-        # Q_A = q means "at least q percent of allocations have A this big or
-        # bigger", so the A that sits there is the (100 - q)th percentile.
-        qs = np.quantile(A, [1.0 - q / 100.0 for q in _QA_ROWS])
+        # Q_A = q means "q percent of allocations have A this big or
+        # smaller", so the A that sits there is the qth percentile.
+        qs = np.quantile(A, [q / 100.0 for q in _QA_ROWS])
         d = A - A.mean()
         sd = float(np.sqrt((d ** 2).mean()))
         out[abb] = {
@@ -1156,10 +1157,10 @@ def _write_dominating(_writer, states, res, n_points=None):
              + '; '.join(f"{states[a]['name']} {data[a]['M']:,}" for a in states)
              + '.'))
     ws.cell(r + 2, 2,
-            'Q_A(w) is an inverse percentile: the share of feasible '
-            'allocations whose A is at least as large, so Q_A = 90 is read '
-            'against A at its 10th percentile. Moments are population '
-            'moments over the point set; kurtosis is excess.')
+            'Q_A(w) is a percentile: the share of feasible allocations '
+            'whose A is no larger, so the row Q_A = 90 holds A at its 90th '
+            'percentile. Moments are population moments over the point set; '
+            'kurtosis is excess.')
     ws.column_dimensions['B'].width = 24
     for j in range(len(states)):
         ws.column_dimensions[chr(ord('C') + j)].width = 13
