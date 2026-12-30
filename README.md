@@ -192,10 +192,10 @@ Evaluates the observed portfolio against the uniform distribution over all long-
 |-----|-----------|----------------|
 | `A_i` | Pr\_w(r(w) > r\_o **and** σ(w) < σ\_o) | Area of simplex that *dominates* w\_o; 0 on the EF |
 | `F_i` | Pr\_w(r(w) < r\_o **and** σ(w) > σ\_o) | Area of simplex that w\_o *dominates* |
-| `Q_A` | Pr\_w(A(w) ≥ A(w\_o)) | Percentile rank by performance; → 1 means w\_o is near the EF |
+| `Q_A` | Pr\_w(A(w) ≥ A(w\_o)) | Reverse percentile of A\_i; → 1 means w\_o is near the EF |
 | `Q_F` | Pr\_w(F(w) < F(w\_o)) | Lower-tail rank of F\_i; → 1 means w\_o dominates most portfolios |
 
-`Q_A` is a percentile of *performance*, not a percentile of `A`: it counts the share of the feasible set whose dominating region is at least as large as `w_o`'s, so a **high `Q_A` is a small `A`**. Every measure in this table therefore reads higher-is-better.
+`Q_A` is a **reverse percentile**: it counts the share of the feasible set whose dominating region is at least as large as `w_o`'s, so a **high `Q_A` is a small `A`**. Small `A` is the good outcome, so every measure in this table reads higher-is-better.
 
 The operators are deliberately asymmetric — inclusive `≥` for `Q_A`, strict `<` for `Q_F`. Both `A` and `F` are non-negative with their extremes at zero, and this pairing is what makes the boundary cases come out right: on the efficient frontier `A_i = 0` and every portfolio has `A ≥ 0`, so `Q_A = 1`; wherever `F_i = 0`, no portfolio has `F < 0`, so `Q_F = 0`. Using `≤` for `Q_F` would instead return the share of portfolios with `F = 0`, which is strictly positive — measured at 0.000122 on one Georgia test point.
 

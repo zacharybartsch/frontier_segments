@@ -1044,10 +1044,10 @@ def _write_relative(_writer, states, res, rf=R_F, n_points=None,
     print('Wrote Table V')
 
 
-# Table VI reads DOWN in Q_A and so UP in A: Q_A(w) is a percentile of
-# performance rather than of A, the share of allocations whose A is at least
-# this one's, so a HIGH Q_A is a SMALL A. Q_A = 90 is the allocation beaten
-# by nine tenths of the set, which puts its A near the floor.
+# Table VI reads DOWN in Q_A and so UP in A: Q_A(w) is a reverse percentile,
+# the share of allocations whose A is at least this one's, so a HIGH Q_A is
+# a SMALL A. Q_A = 90 is the allocation beaten by nine tenths of the set,
+# which puts its A near the floor.
 _QA_ROWS = [90, 80, 70, 60, 50, 40, 30, 20, 10]
 
 

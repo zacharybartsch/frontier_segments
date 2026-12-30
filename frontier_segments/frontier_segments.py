@@ -2526,10 +2526,10 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
         Q_A      = Pr_w( A(w) >= A_i )   -> 1 means w_o is near the EF
         Q_F      = Pr_w( F(w) <  F_i )   -> 1 means w_o dominates most of it
 
-    Q_A is a percentile of performance, not a percentile of A: it counts the
-    share of the feasible set whose dominating region is at least as large as
-    w_o's, so a HIGH Q_A is a SMALL A. That keeps every measure here reading
-    higher-is-better, Q_A included.
+    Q_A is a reverse percentile: it counts the share of the feasible set
+    whose dominating region is at least as large as w_o's, so a HIGH Q_A is
+    a SMALL A. Small A is the good outcome, so this keeps every measure here
+    reading higher-is-better, Q_A included.
 
     The operators are deliberately asymmetric. A and F are both non-negative
     and both extremes sit at zero, so inclusive >= for Q_A and strict < for
