@@ -2523,22 +2523,20 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
 
         A_i(w_o) = Pr(r(w) > r_o AND sigma(w) < sigma_o)
         F_i(w_o) = Pr(r(w) < r_o AND sigma(w) > sigma_o)
-        Q_A      = Pr_w( A(w) <= A_i )   -> 0 means w_o is near the EF
+        Q_A      = Pr_w( A(w) >= A_i )   -> 1 means w_o is near the EF
         Q_F      = Pr_w( F(w) <  F_i )   -> 1 means w_o dominates most of it
 
-    Q_A is an ordinary percentile: the share of the feasible set whose
-    dominating region is no larger than w_o's, so it rises as w_o moves away
-    from the efficient frontier and reads 0 at the frontier itself, where
-    A_i = 0. Note the direction: unlike the P measures and Q_F, LOW Q_A is
-    the good outcome.
+    Q_A is a percentile of performance, not a percentile of A: it counts the
+    share of the feasible set whose dominating region is at least as large as
+    w_o's, so a HIGH Q_A is a SMALL A. That keeps every measure here reading
+    higher-is-better, Q_A included.
 
     The operators are deliberately asymmetric. A and F are both non-negative
-    and both extremes sit at zero, so inclusive <= for Q_A and strict < for
-    Q_F are what make the boundary cases come out right: on the EF A_i = 0,
-    so Q_A collapses to the share of points that are themselves undominated;
-    wherever F_i = 0 no point has F < 0, so Q_F = 0. Using <= for Q_F would
-    instead return the share of points with F = 0, which is strictly
-    positive.
+    and both extremes sit at zero, so inclusive >= for Q_A and strict < for
+    Q_F are what make the boundary cases come out right: on the EF A_i = 0 and
+    every point has A >= 0, so Q_A = 1; wherever F_i = 0 no point has F < 0,
+    so Q_F = 0. Using <= for Q_F would instead return the share of points with
+    F = 0, which is strictly positive.
 
     How each is computed
     --------------------
@@ -2646,12 +2644,12 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
     # ── A, F, Q_A, Q_F -- always Sobol ──────────────────────────────────
     A_all, F_all = _a_f_lattice(r_vec, sig_vec)
     A_i, F_i = _a_f_point(r_vec, sig_vec, r_w, sd_w)
-    Q_A = float((A_all <= A_i).mean())
+    Q_A = float((A_all >= A_i).mean())
     Q_F = float((F_all < F_i).mean())
 
     A4, F4 = _a_f_lattice(r4, s4)
     A_i4, F_i4 = _a_f_point(r4, s4, r_w, sd_w)
-    Q_A4 = float((A4 <= A_i4).mean())
+    Q_A4 = float((A4 >= A_i4).mean())
     Q_F4 = float((F4 < F_i4).mean())
     del A4, F4
 
@@ -2703,7 +2701,7 @@ def relative_performance(cloud_dict, weights, tol=1e-10, n_points=_SOBOL_DEFAULT
                 "label": _r["label"],
                 "P_r_minus": prm, "P_sigma_plus": psp, "P_sharpe_minus": psm,
                 "A_i": A_p, "F_i": F_p,
-                "Q_A": float((A_all <= A_p).mean()),
+                "Q_A": float((A_all >= A_p).mean()),
                 "Q_F": float((F_all < F_p).mean()),
             })
             _check_containment(A_p, F_p, prm, psp, _r["label"])
