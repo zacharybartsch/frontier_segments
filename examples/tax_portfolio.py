@@ -414,6 +414,44 @@ primary   = process_states(STATES_PRIMARY,   'Primary')
 secondary = process_states(STATES_SECONDARY, 'Secondary')
 
 
+# ── 6b. Table VII groups: each overlap held at its COMMON window ────────────
+# STATES_SECONDARY gives every state its LONGEST window, so its states sit on
+# three different windows and their columns are not strictly comparable.
+# Table VII does the opposite: it fixes the window and shows the whole
+# stability-overlap group on it. The five-year group therefore reappears
+# inside the four-year one, one year shorter, with its categories reselected
+# for that window rather than carried over.
+#
+# Texas belongs to both overlaps on the statutory screen and is excluded from
+# both here: the 2013 Census move of the franchise tax from T22 (Corporations
+# In General License) to T09 (General Sales and Gross Receipts) breaks its
+# largest source mid-sample. See the note on STATES_SECONDARY.
+_VII_ABB = {'Alabama': 'AL', 'Georgia': 'GA', 'Illinois': 'IL',
+            'Kentucky': 'KY', 'Louisiana': 'LA', 'Mississippi': 'MS',
+            'Missouri': 'MO', 'New Jersey': 'NJ', 'Oklahoma': 'OK'}
+
+
+def _vii_group(names, y0, y1):
+    return {_VII_ABB[n]: {'name': n, 'start_year': y0, 'end_year': y1}
+            for n in names}
+
+
+STATES_VII = {
+    '2010-2014': _vii_group(['Alabama', 'Illinois', 'Kentucky', 'Louisiana',
+                             'Mississippi'], 2010, 2014),
+    '2010-2013': _vii_group(['Alabama', 'Georgia', 'Illinois', 'Kentucky',
+                             'Louisiana', 'Mississippi', 'Missouri',
+                             'New Jersey', 'Oklahoma'], 2010, 2013),
+}
+
+vii = {}
+for _lbl, _grp in STATES_VII.items():
+    check_blanks_are_zero(_grp, f'VII {_lbl}')
+    select_cats(_grp, f'VII {_lbl}')
+    vii[_lbl] = process_states(_grp, f'VII {_lbl}')
+del _lbl, _grp
+
+
 # ── 7. Reporting ──────────────────────────────────────────────────────────────
 def report_group(states, res, label):
     for abb, cfg in states.items():
@@ -1169,7 +1207,134 @@ def _write_dominating(_writer, states, res, n_points=None):
     print('Wrote Table VI')
 
 
-def export_group(states, res, out_path, with_performance=False):
+def table_vii_frames():
+    """
+    Table VII: the observed 2010 allocation of every state in each stability
+    overlap, with that allocation's own growth, standard deviation and Sharpe
+    ratio.
+
+    Unlike Tables I-VI this spans two panels on two different windows, and a
+    state appears in both when it belongs to both overlaps. The panels share
+    one row list -- the union of every held category across both, in Census
+    T-code order -- so a state that folds a source into its 'Other' leaves
+    that row blank rather than shifting the rows beneath it.
+
+    Returns (panels, rows) where panels is {label: {abb: {...}}} and rows is
+    the shared list of category codes ending in 'Other'.
+    """
+    panels = {}
+    for lbl, grp in STATES_VII.items():
+        res = vii[lbl]
+        cols = {}
+        for abb in grp:
+            mu = np.asarray(res['mu'][abb], dtype=float)
+            Sg = np.asarray(res['sigma'][abb], dtype=float)
+            w = np.asarray(res['w'][abb], dtype=float)
+            r = float(mu @ w)
+            sd = float(np.sqrt(max(w @ Sg @ w, 0.0)))
+            cols[abb] = {
+                'name': grp[abb]['name'],
+                'growth': r * 100.0,
+                'sd': sd * 100.0,
+                'sharpe': (r - R_F) / sd if sd > 0 else float('nan'),
+                'w': dict(zip(res['order'][abb], w * 100.0)),
+            }
+        panels[lbl] = cols
+
+    rows = _union_order(vii[l]['order'][a]
+                        for l, g in STATES_VII.items() for a in g) + ['Other']
+    return panels, rows
+
+
+def _write_table_vii(_writer):
+    """Write 'Table VII' in the template layout: panels across, sources down."""
+    from openpyxl.styles import Font, Alignment, Border, Side
+
+    panels, rows = table_vii_frames()
+    ws = _writer.book.create_sheet('Table VII')
+    _writer.sheets['Table VII'] = ws
+
+    bold = Font(bold=True)
+    under = Font(underline='single')
+    right = Alignment(horizontal='right')
+    centre = Alignment(horizontal='center')
+    rule = Border(bottom=Side(style='thin'))
+
+    ws.cell(1, 1, 'Table VII: 2010 State Tax Portfolio Absolute Performance '
+                  'Measures').font = bold
+
+    # One column per state; a blank spacer column between the two panels.
+    col = 3
+    spans = {}
+    for lbl, cols in panels.items():
+        start = col
+        for abb in cols:
+            c = ws.cell(3, col, cols[abb]['name'])
+            c.font = under
+            c.alignment = centre
+            col += 1
+        spans[lbl] = (start, col - 1)
+        ws.merge_cells(start_row=2, start_column=start,
+                       end_row=2, end_column=col - 1)
+        h = ws.cell(2, start, lbl)
+        h.alignment = centre
+        h.border = rule
+        col += 1                      # spacer
+
+    for lbl, (a, b) in spans.items():
+        for j in range(a, b + 1):
+            ws.cell(2, j).border = rule
+
+    def _put(r, label, key, fmt):
+        ws.cell(r, 1, label).alignment = right
+        for lbl, cols in panels.items():
+            j = spans[lbl][0]
+            for abb in cols:
+                ws.cell(r, j, cols[abb][key]).number_format = fmt
+                j += 1
+
+    _put(4, 'Growth rate', 'growth', '0.00')
+    _put(5, 'Standard Deviation', 'sd', '0.00')
+    _put(6, 'Sharpe', 'sharpe', '0.000')
+
+    w_hdr = ws.cell(8, 1, 'Weights')
+    w_hdr.alignment = right
+    w_hdr.font = under
+
+    r = 9
+    for code in rows:
+        ws.cell(r, 1, cat_label(code)).alignment = right
+        for lbl, cols in panels.items():
+            j = spans[lbl][0]
+            for abb in cols:
+                v = cols[abb]['w'].get(code)
+                if v is not None:
+                    ws.cell(r, j, v).number_format = '0.00'
+                j += 1
+        r += 1
+
+    r += 1
+    ws.cell(r, 1, 'Source: Quarterly Summary of State & Local Tax Revenue '
+                  '(US Census Bureau).')
+    ws.cell(r + 1, 1,
+            'Each panel is one statutory stability overlap held at its common '
+            'window, so every column in a panel covers the same years. States '
+            'in both overlaps appear twice, with categories reselected for '
+            'each window. Growth, standard deviation and weights are percent; '
+            'the Sharpe ratio is a ratio and assumes a zero risk-free rate. '
+            'Growth and standard deviation are those of the observed 2010 '
+            'allocation itself. A blank weight means the state folds that '
+            "source into its 'Other' rather than holding it separately.")
+
+    ws.column_dimensions['A'].width = 42
+    for lbl, (a, b) in spans.items():
+        for j in range(a, b + 1):
+            ws.column_dimensions[ws.cell(1, j).column_letter].width = 11
+    print('Wrote Table VII')
+
+
+def export_group(states, res, out_path, with_performance=False,
+                 table_vii=False):
     """
     Write one workbook per group: a 'Table I' sheet and a 'Table II' sheet in
     the published layouts, then a sheet per state holding that state's inputs
@@ -1182,6 +1347,13 @@ def export_group(states, res, out_path, with_performance=False):
     the primary group, which is the one given the full treatment; computing
     them needs frontier_segments, and the export says so and carries on if it
     is not importable.
+
+    `table_vii` writes the Table VII sheet -- the stability overlaps held at
+    their common windows -- IN PLACE OF Tables I and II. Those two describe
+    the group as STATES_SECONDARY defines it, one window per state, which is
+    not the grouping Table VII reports, so carrying them alongside it would
+    put two different windows for the same state in one workbook under the
+    same heading.
     """
     # A workbook open in Excel is locked against writing. That must not break
     # the import: these modules are run by drivers (the figure and applied-
@@ -1197,23 +1369,27 @@ def export_group(states, res, out_path, with_performance=False):
         return
 
     with pd.ExcelWriter(out_path, engine='openpyxl') as _writer:
-        _write_table_i(_writer, states, res)
+        if table_vii:
+            _write_table_vii(_writer)
+        else:
+            _write_table_i(_writer, states, res)
 
-        tii = table_ii(states, res)
-        tii.to_excel(_writer, sheet_name='Table II',
-                     startrow=1, startcol=1, na_rep='-')
-        ws = _writer.sheets['Table II']
-        ws.cell(1, 2, 'Table II: State Tax Revenue Source Growth and Volatility')
-        # na_rep fills the MultiIndex header's empty corner cells too; clear them
-        ws.cell(row=2, column=2).value = None
-        ws.cell(row=3, column=2).value = None
-        # Published layout: the asset rows end with 'Other', then a gap, then
-        # 'Total' -- the whole portfolio, not one of its assets.
-        ws.insert_rows(4 + len(tii))
-        for row in ws.iter_rows(min_row=4, max_row=5 + len(tii), min_col=3):
-            for c in row:
-                c.number_format = '0.000'
-        ws.column_dimensions['B'].width = 40
+        tii = None if table_vii else table_ii(states, res)
+        if tii is not None:
+            tii.to_excel(_writer, sheet_name='Table II',
+                         startrow=1, startcol=1, na_rep='-')
+            ws = _writer.sheets['Table II']
+            ws.cell(1, 2, 'Table II: State Tax Revenue Source Growth and Volatility')
+            # na_rep fills the MultiIndex header's empty corner cells too; clear them
+            ws.cell(row=2, column=2).value = None
+            ws.cell(row=3, column=2).value = None
+            # Published layout: the asset rows end with 'Other', then a gap, then
+            # 'Total' -- the whole portfolio, not one of its assets.
+            ws.insert_rows(4 + len(tii))
+            for row in ws.iter_rows(min_row=4, max_row=5 + len(tii), min_col=3):
+                for c in row:
+                    c.number_format = '0.000'
+            ws.column_dimensions['B'].width = 40
 
         for abb in states:
             inputs, sigma = state_table(res, abb)
@@ -1240,7 +1416,8 @@ def export_group(states, res, out_path, with_performance=False):
         book = _writer.book
         tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
         rest = [w for w in book._sheets if w not in tabs]
-        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6}
+        roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6,
+                 'VII': 7}
         tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
         book._sheets = tabs + rest
 
@@ -1449,4 +1626,6 @@ if EXPORT_NP:
     OUT_DIR.mkdir(exist_ok=True)
     export_group(STATES_PRIMARY,   primary,   OUT_DIR / 'tax_portfolio_arrays_primary.xlsx',
                  with_performance=True)
-    export_group(STATES_SECONDARY, secondary, OUT_DIR / 'tax_portfolio_arrays_secondary.xlsx')
+    export_group(STATES_SECONDARY, secondary,
+                 OUT_DIR / 'tax_portfolio_arrays_secondary.xlsx',
+                 table_vii=True)
