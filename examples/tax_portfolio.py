@@ -1246,26 +1246,48 @@ def table_vii_frames():
     return panels, rows
 
 
-def _write_table_vii(_writer):
-    """Write 'Table VII' in the template layout: panels across, sources down."""
+def _vii_obs_note():
+    """
+    The observation count behind every Table VII / VIII panel.
+
+    Growth is an average over annual percent changes and the covariance comes
+    from quarterly year-over-year changes, so the two counts differ and both
+    belong in the note. Every state in a panel shares its window, so each
+    count is a panel-level fact; if that ever stops being true the sentence
+    says so rather than quoting one state's number for all of them.
+    """
+    bits = []
+    for lbl, grp in STATES_VII.items():
+        res = vii[lbl]
+        ann = {len(res['chg_years'][a]) for a in grp}
+        qtr = {res['qtr_pch'][a].shape[1] for a in grp}
+        ns = len(grp)
+        a = str(ann.pop()) if len(ann) == 1 else '/'.join(map(str, sorted(ann)))
+        q = str(qtr.pop()) if len(qtr) == 1 else '/'.join(map(str, sorted(qtr)))
+        bits.append(f'{lbl}, {ns} states, {a} annual changes and {q} '
+                    f'quarterly year-over-year changes per source')
+    return 'Observations: ' + '; '.join(bits) + '.'
+
+
+def _vii_header(ws, panels, title):
+    """
+    The two-panel frame Tables VII and VIII share: title, a merged window
+    heading per panel, then one underlined state name per column with a blank
+    spacer column between panels.
+
+    Both tables call this so their columns cannot drift apart -- a reader
+    lines Table VIII up against Table VII column by column.
+
+    Returns {panel label: (first column, last column)}.
+    """
     from openpyxl.styles import Font, Alignment, Border, Side
-
-    panels, rows = table_vii_frames()
-    ws = _writer.book.create_sheet('Table VII')
-    _writer.sheets['Table VII'] = ws
-
-    bold = Font(bold=True)
     under = Font(underline='single')
-    right = Alignment(horizontal='right')
     centre = Alignment(horizontal='center')
     rule = Border(bottom=Side(style='thin'))
 
-    ws.cell(1, 1, 'Table VII: 2010 State Tax Portfolio Absolute Performance '
-                  'Measures').font = bold
+    ws.cell(1, 1, title).font = Font(bold=True)
 
-    # One column per state; a blank spacer column between the two panels.
-    col = 3
-    spans = {}
+    col, spans = 3, {}
     for lbl, cols in panels.items():
         start = col
         for abb in cols:
@@ -1278,12 +1300,30 @@ def _write_table_vii(_writer):
                        end_row=2, end_column=col - 1)
         h = ws.cell(2, start, lbl)
         h.alignment = centre
-        h.border = rule
         col += 1                      # spacer
 
     for lbl, (a, b) in spans.items():
         for j in range(a, b + 1):
             ws.cell(2, j).border = rule
+
+    ws.column_dimensions['A'].width = 42
+    for a, b in spans.values():
+        for j in range(a, b + 1):
+            ws.column_dimensions[ws.cell(1, j).column_letter].width = 11
+    return spans
+
+
+def _write_table_vii(_writer):
+    """Write 'Table VII' in the template layout: panels across, sources down."""
+    from openpyxl.styles import Font, Alignment
+
+    panels, rows = table_vii_frames()
+    ws = _writer.book.create_sheet('Table VII')
+    _writer.sheets['Table VII'] = ws
+    spans = _vii_header(ws, panels,
+                        'Table VII: 2010 State Tax Portfolio Absolute '
+                        'Performance Measures')
+    right = Alignment(horizontal='right')
 
     def _put(r, label, key, fmt):
         ws.cell(r, 1, label).alignment = right
@@ -1299,7 +1339,7 @@ def _write_table_vii(_writer):
 
     w_hdr = ws.cell(8, 1, 'Weights')
     w_hdr.alignment = right
-    w_hdr.font = under
+    w_hdr.font = Font(underline='single')
 
     r = 9
     for code in rows:
@@ -1316,7 +1356,8 @@ def _write_table_vii(_writer):
     r += 1
     ws.cell(r, 1, 'Source: Quarterly Summary of State & Local Tax Revenue '
                   '(US Census Bureau).')
-    ws.cell(r + 1, 1,
+    ws.cell(r + 1, 1, _vii_obs_note())
+    ws.cell(r + 2, 1,
             'Each panel is one statutory stability overlap held at its common '
             'window, so every column in a panel covers the same years. States '
             'in both overlaps appear twice, with categories reselected for '
@@ -1325,12 +1366,90 @@ def _write_table_vii(_writer):
             'Growth and standard deviation are those of the observed 2010 '
             'allocation itself. A blank weight means the state folds that '
             "source into its 'Other' rather than holding it separately.")
-
-    ws.column_dimensions['A'].width = 42
-    for lbl, (a, b) in spans.items():
-        for j in range(a, b + 1):
-            ws.column_dimensions[ws.cell(1, j).column_letter].width = 11
     print('Wrote Table VII')
+
+
+def table_viii_frames():
+    """
+    Table VIII: the quasi-relative measures of Table IV, for the observed 2010
+    allocation of every state in the two stability overlaps.
+
+    Table IV scores one state against the six reference allocations. This
+    reports only the observed allocation's own five measures, so the columns
+    are states rather than references and Table VIII lines up with Table VII
+    column for column.
+
+    Returns {panel label: {abb: {'name': str, 'quasi': (5 floats)}}}.
+    """
+    import frontier_segments.frontier_segments as fs
+
+    panels = {}
+    for lbl, grp in STATES_VII.items():
+        res = vii[lbl]
+        cols = {}
+        for abb in grp:
+            mu = np.asarray(res['mu'][abb], dtype=float)
+            Sigma = np.asarray(res['sigma'][abb], dtype=float)
+            w_o = np.asarray(res['w'][abb], dtype=float)
+            cloud = fs.compute_cloud(mu, Sigma)
+            q = fs.quasi_relative_performance(cloud, w_o, sd=True, rf=R_F,
+                                              verbose=False)
+            cols[abb] = {
+                'name': grp[abb]['name'],
+                'quasi': (_pct(q['gamma_r']), _pct(q['gamma_sigma']),
+                          _pct(q['gamma_sharpe']), _pct(q['rho_r']),
+                          _pct(q['rho_sigma'])),
+            }
+        panels[lbl] = cols
+    return panels
+
+
+def _write_table_viii(_writer):
+    """Write 'Table VIII': Table IV's measures in Table VII's two-panel frame."""
+    from openpyxl.styles import Alignment
+    try:
+        panels = table_viii_frames()
+    except ImportError:
+        print('SKIPPED Table VIII: frontier_segments is not importable.')
+        return
+
+    ws = _writer.book.create_sheet('Table VIII')
+    _writer.sheets['Table VIII'] = ws
+    spans = _vii_header(ws, panels,
+                        'Table VIII: 2010 State Tax Portfolio Quasi-relative '
+                        'Performance Measures')
+    right = Alignment(horizontal='right')
+
+    # Same order and the same published gap before rho as Table IV.
+    labels = ['\u03b3^r', '\u03b3^\u03c3', '\u03b3^Sharpe',
+              '\u03c1^r_\u03c3o', '\u03c1^\u03c3_ro']
+    r = 4
+    for i, lbl in enumerate(labels):
+        if i == 3:
+            r += 1                       # the published gap before rho
+        ws.cell(r, 1, lbl).alignment = right
+        for plbl, cols in panels.items():
+            j = spans[plbl][0]
+            for abb in cols:
+                ws.cell(r, j, cols[abb]['quasi'][i]).number_format = '0.0'
+                j += 1
+        r += 1
+
+    r += 1
+    ws.cell(r, 1, 'Source: Quarterly Summary of State & Local Tax Revenue '
+                  '(US Census Bureau).')
+    ws.cell(r + 1, 1, _vii_obs_note())
+    ws.cell(r + 2, 1,
+            'Returns are arithmetic average annual growth. Standard deviation '
+            'is calculated from quarterly year-over-year growth rates. The '
+            'Sharpe ratio assumes a zero risk-free rate. All five measures '
+            'are percentages of the observed 2010 allocation against the '
+            'efficient frontier, not against the feasible set: gamma compares '
+            'the allocation with the best attainable growth, standard '
+            'deviation and Sharpe ratio, and rho places it within the range '
+            'available at its own standard deviation, and at its own growth. '
+            'Columns match Table VII.')
+    print('Wrote Table VIII')
 
 
 def export_group(states, res, out_path, with_performance=False,
@@ -1348,8 +1467,9 @@ def export_group(states, res, out_path, with_performance=False,
     them needs frontier_segments, and the export says so and carries on if it
     is not importable.
 
-    `table_vii` writes the Table VII sheet -- the stability overlaps held at
-    their common windows -- IN PLACE OF Tables I and II. Those two describe
+    `table_vii` writes the Table VII and Table VIII sheets -- the stability
+    overlaps held at their common windows, absolute then quasi-relative --
+    IN PLACE OF Tables I and II. Those two describe
     the group as STATES_SECONDARY defines it, one window per state, which is
     not the grouping Table VII reports, so carrying them alongside it would
     put two different windows for the same state in one workbook under the
@@ -1371,6 +1491,7 @@ def export_group(states, res, out_path, with_performance=False,
     with pd.ExcelWriter(out_path, engine='openpyxl') as _writer:
         if table_vii:
             _write_table_vii(_writer)
+            _write_table_viii(_writer)
         else:
             _write_table_i(_writer, states, res)
 
@@ -1417,7 +1538,7 @@ def export_group(states, res, out_path, with_performance=False,
         tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
         rest = [w for w in book._sheets if w not in tabs]
         roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6,
-                 'VII': 7}
+                 'VII': 7, 'VIII': 8}
         tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
         book._sheets = tabs + rest
 
