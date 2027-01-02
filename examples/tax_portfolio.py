@@ -1452,6 +1452,97 @@ def _write_table_viii(_writer):
     print('Wrote Table VIII')
 
 
+def table_ix_frames(n_points=None, method='sobol', verbose=True):
+    """
+    Table IX: the relative measures of Table V, for the observed 2010
+    allocation of every state in the two stability overlaps.
+
+    Table V scores one state against the six reference allocations. This
+    reports only the observed allocation, so the columns are states and the
+    sheet lines up with Tables VII and VIII column for column.
+
+    reference=False: the six reference allocations are not wanted here, and
+    skipping them avoids six extra frontier solves and six sweeps over the
+    point set per state. The Sobol work that sets A, F, Q_A and Q_F is
+    unchanged, so the numbers are identical to Table V's observed column.
+
+    Returns ({panel label: {abb: {...}}}, M) with M the shared point count.
+    """
+    import frontier_segments.frontier_segments as fs
+
+    keys = [k for _, k in (x for x in _REL_ROWS if x)]
+    panels, Ms = {}, set()
+    for lbl, grp in STATES_VII.items():
+        cols = {}
+        for abb in grp:
+            mu = np.asarray(vii[lbl]['mu'][abb], dtype=float)
+            Sigma = np.asarray(vii[lbl]['sigma'][abb], dtype=float)
+            w_o = np.asarray(vii[lbl]['w'][abb], dtype=float)
+            cloud = fs.compute_cloud(mu, Sigma)
+            kw = {} if n_points is None else {'n_points': n_points}
+            rp = fs.relative_performance(cloud, w_o, rf=R_F, reference=False,
+                                         method=method, verbose=False, **kw)
+            cols[abb] = {'name': grp[abb]['name'],
+                         'v': {k: _pct(rp[k]) for k in keys},
+                         'conv': rp['convergence']['Q_A']}
+            Ms.add(rp['M'])
+            if verbose:
+                print(f"  Table IX {lbl} {abb}: {rp['M']:,} allocations, "
+                      f"Q_A step {rp['convergence']['Q_A']:.1e}")
+        panels[lbl] = cols
+    return panels, Ms
+
+
+def _write_table_ix(_writer, n_points=None, method='sobol'):
+    """Write 'Table IX': Table V's measures in Table VII's two-panel frame."""
+    from openpyxl.styles import Alignment
+    try:
+        panels, Ms = table_ix_frames(n_points=n_points, method=method)
+    except ImportError:
+        print('SKIPPED Table IX: frontier_segments is not importable.')
+        return
+
+    ws = _writer.book.create_sheet('Table IX')
+    _writer.sheets['Table IX'] = ws
+    spans = _vii_header(ws, panels,
+                        'Table IX: 2010 State Tax Portfolio Relative '
+                        'Performance Measures')
+    right = Alignment(horizontal='right')
+
+    r = 4
+    for row in _REL_ROWS:
+        if row is None:
+            r += 1                       # the published gaps
+            continue
+        label, key = row
+        ws.cell(r, 1, label).alignment = right
+        for plbl, cols in panels.items():
+            j = spans[plbl][0]
+            for abb in cols:
+                ws.cell(r, j, cols[abb]['v'][key]).number_format = '0.0'
+                j += 1
+        r += 1
+
+    r += 1
+    ws.cell(r, 1, 'Source: Quarterly Summary of State & Local Tax Revenue '
+                  '(US Census Bureau).')
+    pts = (f'{Ms.pop():,}' if len(Ms) == 1
+           else '/'.join(f'{m:,}' for m in sorted(Ms)))
+    ws.cell(r + 1, 1,
+            f'The number of Sobol observations for every state is {pts}. '
+            + _vii_obs_note())
+    ws.cell(r + 2, 1,
+            'All seven measures are proportions of one reference population: '
+            'the allocations of an unscrambled Sobol point set on the weight '
+            'simplex, each a count of the allocations meeting its condition. '
+            'The point set carries no seed and is not scrambled, so the '
+            'counts reproduce exactly. The Sharpe ratio assumes a zero '
+            'risk-free rate. Q_A is a reverse percentile: a high Q_A is a '
+            'low A, so higher is better throughout. Columns match Tables VII '
+            'and VIII.')
+    print('Wrote Table IX')
+
+
 def export_group(states, res, out_path, with_performance=False,
                  table_vii=False):
     """
@@ -1467,9 +1558,11 @@ def export_group(states, res, out_path, with_performance=False,
     them needs frontier_segments, and the export says so and carries on if it
     is not importable.
 
-    `table_vii` writes the Table VII and Table VIII sheets -- the stability
-    overlaps held at their common windows, absolute then quasi-relative --
-    IN PLACE OF Tables I and II. Those two describe
+    `table_vii` writes the Table VII, VIII and IX sheets -- the stability
+    overlaps held at their common windows, absolute then quasi-relative then
+    relative -- IN PLACE OF Tables I and II. Table IX puts a Sobol point set
+    through every one of the fourteen columns, so it dominates the runtime
+    of this export. Those two describe
     the group as STATES_SECONDARY defines it, one window per state, which is
     not the grouping Table VII reports, so carrying them alongside it would
     put two different windows for the same state in one workbook under the
@@ -1492,6 +1585,7 @@ def export_group(states, res, out_path, with_performance=False,
         if table_vii:
             _write_table_vii(_writer)
             _write_table_viii(_writer)
+            _write_table_ix(_writer)
         else:
             _write_table_i(_writer, states, res)
 
@@ -1538,7 +1632,7 @@ def export_group(states, res, out_path, with_performance=False,
         tabs = [w for w in book._sheets if str(w.title).startswith('Table ')]
         rest = [w for w in book._sheets if w not in tabs]
         roman = {'I': 1, 'II': 2, 'III': 3, 'IV': 4, 'V': 5, 'VI': 6,
-                 'VII': 7, 'VIII': 8}
+                 'VII': 7, 'VIII': 8, 'IX': 9}
         tabs.sort(key=lambda w: roman.get(str(w.title).split()[-1], 99))
         book._sheets = tabs + rest
 
